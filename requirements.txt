@@ -1,0 +1,7 @@
+# The simulated demo (src/demo_simulated.py) needs NONE of these — it runs on
+# the standard library plus Windows SAPI. These are only for the real-time
+# reference pipeline in src/pipecat_agent.py.
+
+pipecat-ai[deepgram,cartesia,openai,silero]>=0.0.40
+# Optional alternative transport / turn-detection:
+# livekit-agents>=0.11
