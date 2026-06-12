@@ -17,11 +17,13 @@ Needs XAI_API_KEY in .env. Run:
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from loguru import logger
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -34,6 +36,7 @@ from pipecat.pipeline.task import PipelineParams, PipelineWorker
 from pipecat.workers.runner import WorkerRunner
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.services.xai.realtime import events
 from pipecat.services.xai.realtime.events import SessionProperties
 from pipecat.services.xai.realtime.llm import GrokRealtimeLLMService
 from pipecat.transports.local.audio import LocalAudioTransport, LocalAudioTransportParams
@@ -42,6 +45,43 @@ from pipecat.transports.local.audio import LocalAudioTransport, LocalAudioTransp
 from pipecat_agent import REPO_ROOT, _int_env, list_audio_devices, require
 
 GROK_VOICES = ("Ara", "Rex", "Sal", "Eve", "Leo")
+
+
+class _GrokRealtimeFixed(GrokRealtimeLLMService):
+    """Workaround for Pipecat 1.3.0 vs. xAI's current realtime protocol.
+
+    Pipecat sends the initial ``session.update`` only when it receives a
+    ``conversation.created`` event, but xAI's server doesn't emit one. Without that
+    update the session never becomes "ready" (so it won't respond) and our
+    instructions/voice are never applied — you get the default ``ara`` voice and an
+    empty prompt. So we send the ``session.update`` ourselves shortly after connecting.
+    """
+
+    def __init__(
+        self, *, api_key: str, session_properties, model: str = "grok-voice-latest", **kwargs
+    ) -> None:
+        super().__init__(
+            api_key=api_key,
+            settings=GrokRealtimeLLMService.Settings(
+                session_properties=session_properties, model=model
+            ),
+            **kwargs,
+        )
+        self._initial_sp = session_properties
+
+    async def _connect(self) -> None:
+        was_connected = self._websocket is not None
+        await super()._connect()
+        if self._websocket and not was_connected and self._initial_sp is not None:
+            self.create_task(self._kick_session_update())
+
+    async def _kick_session_update(self) -> None:
+        await asyncio.sleep(0.5)  # let the server's session.created arrive first
+        try:
+            await self.send_client_event(events.SessionUpdateEvent(session=self._initial_sp))
+            logger.debug("Sent initial Grok session.update (instructions + voice).")
+        except Exception as e:
+            logger.warning(f"Grok initial session.update failed: {e}")
 
 
 async def main() -> None:
@@ -68,7 +108,7 @@ async def main() -> None:
 
     # One service in place of STT + LLM + TTS. Persona/style live in instructions;
     # voice is fixed for the session (Grok's own voices).
-    grok = GrokRealtimeLLMService(
+    grok = _GrokRealtimeFixed(
         api_key=require("XAI_API_KEY"),
         session_properties=SessionProperties(
             instructions=assistant.base_instructions(),
