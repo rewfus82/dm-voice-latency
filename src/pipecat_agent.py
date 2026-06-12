@@ -60,6 +60,10 @@ async def main() -> None:
 
     persona = personas.PERSONAS[os.getenv("NPC", "tom")]
     model = os.getenv("LLM_MODEL", "claude-opus-4-8")
+    # The filler uses a small, fast model so the in-character "thinking" beat is
+    # near-instant; the real reply uses the bigger LLM_MODEL above.
+    filler_model = os.getenv("FILLER_MODEL", "claude-haiku-4-5")
+    anthropic_key = require("ANTHROPIC_API_KEY")
 
     transport = LocalAudioTransport(
         LocalAudioTransportParams(
@@ -82,7 +86,7 @@ async def main() -> None:
     # sentinel and omits it, so this is safe. Replies are short and latency-
     # sensitive, so thinking stays off — the filler covers the gap, not reasoning.
     llm = AnthropicLLMService(
-        api_key=require("ANTHROPIC_API_KEY"),
+        api_key=anthropic_key,
         settings=AnthropicLLMService.Settings(model=model, max_tokens=256),
     )
 
@@ -101,16 +105,21 @@ async def main() -> None:
     )
     aggregators = LLMContextAggregatorPair(context)
 
+    # Reads the player's last line from the shared context to react in character.
+    filler = FillerInjector(
+        persona, context=context, api_key=anthropic_key, model=filler_model
+    )
+
     pipeline = Pipeline(
         [
-            transport.input(),         # mic in (+ VAD for barge-in)
-            stt,                       # speech -> text
-            aggregators.user(),        # record the player's turn
-            llm,                       # Claude streams the real reply
-            FillerInjector(persona),   # instant filler on turn-end, ahead of LLM audio
-            tts,                       # text -> speech
-            transport.output(),        # speaker out
-            aggregators.assistant(),   # record the NPC's turn
+            transport.input(),     # mic in (+ VAD for barge-in)
+            stt,                   # speech -> text
+            aggregators.user(),    # record the player's turn
+            llm,                   # Claude streams the real reply
+            filler,                # occasional contextual filler, ahead of LLM audio
+            tts,                   # text -> speech
+            transport.output(),    # speaker out
+            aggregators.assistant(),  # record the NPC's turn
         ]
     )
 

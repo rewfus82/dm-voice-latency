@@ -58,12 +58,17 @@ OLD_TOM = Persona(
         "a grizzled, weary tavern keeper in a frontier town; speaks plainly, "
         "knows the local gossip, distrusts outsiders but warms up for coin"
     ),
+    # Clean fallback lines (spoken aloud — no stage directions). The live agent
+    # prefers a contextual filler and only uses these when that call is slow/fails.
     fillers=(
-        "Hmm. Let me think...",
-        "Aye, well...",
+        "Hmm. Let me think.",
+        "Aye, well now.",
         "Now there's a question.",
-        "*wipes down a mug* ...",
-        "Heh. You don't hear that one often.",
+        "Let me see.",
+        "Hm. Hard to say.",
+        "Give me a moment.",
+        "Well now.",
+        "Let me think on that.",
     ),
     lore=(
         "- The town is Hollowmere, a frontier trading post on the edge of the Thornwood.\n"
@@ -84,9 +89,11 @@ SYBIL = Persona(
     fillers=(
         "A moment.",
         "Mm. Curious.",
-        "Let me consult what I know...",
+        "Let me consider.",
         "Ah. That.",
-        "*adjusts spectacles* ...",
+        "Hm. Interesting.",
+        "Let me consult what I know.",
+        "Give me a moment.",
     ),
     lore=(
         "- You serve at the court of Hollowmere and advise on matters arcane.\n"
