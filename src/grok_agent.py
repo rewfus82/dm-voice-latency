@@ -68,6 +68,7 @@ class _GrokRealtimeFixed(GrokRealtimeLLMService):
             **kwargs,
         )
         self._initial_sp = session_properties
+        self._first_audio_logged = False
 
     async def _connect(self) -> None:
         was_connected = self._websocket is not None
@@ -79,7 +80,12 @@ class _GrokRealtimeFixed(GrokRealtimeLLMService):
         await asyncio.sleep(0.5)  # let the server's session.created arrive first
         try:
             await self.send_client_event(events.SessionUpdateEvent(session=self._initial_sp))
-            logger.info(f"GROK DIAG: sent session.update (voice={self._initial_sp.voice})")
+            # We've done the session setup ourselves, so clear the gate that
+            # normally clears on `conversation.created` (which xAI doesn't send).
+            # Without this, _send_user_audio() drops every mic frame and the
+            # server never hears you.
+            self._llm_needs_conversation_setup = False
+            logger.info(f"GROK DIAG: sent session.update (voice={self._initial_sp.voice}); audio gate opened")
         except Exception as e:
             logger.warning(f"GROK DIAG: session.update send FAILED: {e}")
 
@@ -87,6 +93,12 @@ class _GrokRealtimeFixed(GrokRealtimeLLMService):
         # If we see this, the server accepted our update and the session is ready.
         logger.info("GROK DIAG: session.updated received — session is READY.")
         await super()._handle_evt_session_updated(evt)
+
+    async def _send_user_audio(self, frame) -> None:
+        if not self._first_audio_logged and not self._llm_needs_conversation_setup:
+            self._first_audio_logged = True
+            logger.info("GROK DIAG: first user audio sent to server (mic -> Grok working)")
+        await super()._send_user_audio(frame)
 
 
 async def main() -> None:
