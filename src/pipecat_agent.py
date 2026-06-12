@@ -22,19 +22,22 @@ import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
+from loguru import logger
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from dm_assistant import personas
+from dm_assistant import assistant
 from dm_assistant.filler import FillerInjector, TranscriptHolder, TranscriptTap
 
 # --- Pipecat imports (verified against installed pipecat) ----------------------
 from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.frames.frames import TTSUpdateSettingsFrame
 from pipecat.pipeline.pipeline import Pipeline
 from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineWorker
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.processors.frame_processor import FrameDirection
 from pipecat.services.anthropic.llm import AnthropicLLMService
 from pipecat.services.deepgram.stt import DeepgramSTTService
 from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
@@ -58,7 +61,7 @@ async def main() -> None:
     # Load .env from the repo root so it works no matter where you run from.
     load_dotenv(REPO_ROOT / ".env")
 
-    persona = personas.PERSONAS[os.getenv("NPC", "tom")]
+    persona = assistant.ASSISTANT
     model = os.getenv("LLM_MODEL", "claude-opus-4-8")
     # The filler uses a small, fast model so the in-character "thinking" beat is
     # near-instant; the real reply uses the bigger LLM_MODEL above.
@@ -98,12 +101,32 @@ async def main() -> None:
         ),
     )
 
-    # Seed the conversation with the persona's system prompt so Claude stays in
-    # character and speakable (no markdown / stage directions in the spoken reply).
+    # System prompt makes it a generic, speakable voice assistant that adapts its
+    # talking style on request; tools() exposes set_voice so it can change voice.
     context = LLMContext(
-        messages=[{"role": "system", "content": persona.system_prompt()}]
+        messages=[{"role": "system", "content": assistant.build_system_prompt()}],
+        tools=assistant.tools(),
     )
     aggregators = LLMContextAggregatorPair(context)
+
+    # set_voice handler: when the model calls the tool, push a settings frame
+    # downstream to the TTS so the next thing spoken uses the new voice.
+    async def handle_set_voice(params):
+        name = str(params.arguments.get("voice", ""))
+        voice_id = assistant.voice_id_for(name)
+        if not voice_id:
+            await params.result_callback({"error": f"unknown voice: {name}"})
+            return
+        logger.debug(f"set_voice -> {name} ({voice_id})")
+        await params.llm.push_frame(
+            TTSUpdateSettingsFrame(
+                delta=ElevenLabsTTSService.Settings(voice=voice_id), service=tts
+            ),
+            FrameDirection.DOWNSTREAM,
+        )
+        await params.result_callback({"status": f"voice changed to {name}"})
+
+    llm.register_function("set_voice", handle_set_voice)
 
     # The tap (after STT) records the player's words; the filler (before TTS) reads
     # them. Contextual reactions are opt-in (FILLER_CONTEXTUAL=1) because they add a
@@ -136,8 +159,9 @@ async def main() -> None:
     # speaks (Silero VAD fires), the NPC's current speech is cut off.
     worker = PipelineWorker(pipeline, params=PipelineParams(allow_interruptions=True))
 
-    print(f"NPC: {persona.name}  |  brain: {model}")
-    print("Speak into your mic. Ctrl+C to stop.\n")
+    print(f"Voice assistant  |  brain: {model}")
+    print("Speak into your mic. Tell me how to talk, or ask me to change my voice.")
+    print("Ctrl+C to stop.\n")
     await PipelineRunner().run(worker)
 
 

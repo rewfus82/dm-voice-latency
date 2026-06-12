@@ -65,21 +65,26 @@ the design tradeoffs (turn detection, barge-in, false turn-ends).
 |---|---|
 | `src/dm_assistant/orchestrator.py` | **The core** — concurrent filler + response, serial Mouth |
 | `src/dm_assistant/mock_services.py` | Fake STT/LLM/TTS with realistic latency; swap for real clients |
-| `src/dm_assistant/personas.py` | NPCs: filler banks + in-character system prompts |
+| `src/dm_assistant/personas.py` | Filler banks + persona helper (also used by the offline demo) |
+| `src/dm_assistant/assistant.py` | Live assistant: system prompt, voice catalog, `set_voice` tool |
 | `src/dm_assistant/audio_sapi.py` | Zero-dep Windows speech output (offline demo) |
-| `src/dm_assistant/filler.py` | Live filler injector (Pipecat `FrameProcessor`) |
+| `src/dm_assistant/filler.py` | Live filler injector + transcript tap (Pipecat `FrameProcessor`s) |
 | `src/demo_simulated.py` | Offline A/B demo |
-| `src/pipecat_agent.py` | **Live voice NPC** — real mic → Claude → voice |
+| `src/pipecat_agent.py` | **Live voice assistant** — real mic → Claude → voice |
 
-## Run the live voice NPC (real mic + keys)
+## Run the live voice assistant (real mic + keys)
 
-You talk into your mic; an in-character NPC talks back, with the filler masking
-Claude's latency live. Needs three keys (Anthropic, Deepgram, ElevenLabs).
+You talk into your mic; a voice assistant talks back, with the filler masking
+Claude's latency live. It's a normal assistant you reshape by talking to it — tell
+it **how to talk** ("be more casual", "talk like a stern lawyer") and it adapts,
+and ask it to **change its voice** ("use a softer voice", "a deeper voice") and it
+switches the ElevenLabs voice live via a tool call. Needs three keys (Anthropic,
+Deepgram, ElevenLabs).
 
 ```
-mic ─▶ Deepgram STT ─▶ FillerInjector ─▶ Claude ─▶ ElevenLabs TTS ─▶ speaker
-                          │
-                instant in-character filler masks Claude's latency
+mic ─▶ Deepgram STT ─▶ Claude (+ set_voice tool) ─▶ FillerInjector ─▶ ElevenLabs TTS ─▶ speaker
+                                                        │
+                                          instant filler masks Claude's latency
 ```
 
 **Pipecat needs Python 3.11–3.13 (not 3.14)**, so use a 3.13 virtualenv:
@@ -88,15 +93,15 @@ mic ─▶ Deepgram STT ─▶ FillerInjector ─▶ Claude ─▶ ElevenLabs TT
 py -3.13 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt          # Pipecat + Deepgram/ElevenLabs/Anthropic
-copy .env.example .env                    # then fill in your three keys + a voice id
+copy .env.example .env                    # then fill in your three keys + a starting voice id
 python src/pipecat_agent.py               # speak; Ctrl+C to stop
 ```
 
-Config lives in `.env`: `NPC` (`tom`|`sybil`) and `LLM_MODEL`
-(`claude-opus-4-8` for best quality, `claude-haiku-4-5` for faster/cheaper).
-Barge-in (talk over the NPC to cut it off) and semantic turn detection come from
-Pipecat's Silero VAD + local Smart Turn model. Cost at dev scale is a few cents
-per session.
+Config in `.env`: `LLM_MODEL` (`claude-opus-4-8` best quality, `claude-haiku-4-5`
+faster/cheaper), `ELEVENLABS_VOICE_ID` (starting voice), and `FILLER_CONTEXTUAL=1`
+to make the filler react to your words. Barge-in (talk over it to cut it off) and
+semantic turn detection come from Pipecat's Silero VAD + local Smart Turn model.
+Cost at dev scale is a few cents per session.
 
 See [`docs/architecture.md`](docs/architecture.md) for the full latency budget
 and the design tradeoffs (turn detection, barge-in, false turn-ends), and the
