@@ -57,6 +57,37 @@ def require(name: str) -> str:
     return value
 
 
+def _int_env(name: str) -> int | None:
+    raw = os.getenv(name)
+    return int(raw) if raw not in (None, "") else None
+
+
+def list_audio_devices() -> None:
+    """Print PyAudio devices so you can pick AUDIO_OUTPUT_DEVICE / AUDIO_INPUT_DEVICE."""
+    import pyaudio
+
+    pa = pyaudio.PyAudio()
+    try:
+        try:
+            di = pa.get_default_input_device_info()
+            do = pa.get_default_output_device_info()
+            print(f"default input : [{di['index']}] {di['name']}")
+            print(f"default output: [{do['index']}] {do['name']}\n")
+        except Exception:
+            pass
+        for i in range(pa.get_device_count()):
+            d = pa.get_device_info_by_index(i)
+            kind = (
+                "in/out" if d["maxInputChannels"] and d["maxOutputChannels"]
+                else "in" if d["maxInputChannels"]
+                else "out"
+            )
+            print(f"  [{i:2}] {kind:6} {d['name']}")
+    finally:
+        pa.terminate()
+    print("\nSet AUDIO_OUTPUT_DEVICE / AUDIO_INPUT_DEVICE in .env to a number above.")
+
+
 async def main() -> None:
     # Load .env from the repo root so it works no matter where you run from.
     load_dotenv(REPO_ROOT / ".env")
@@ -68,6 +99,11 @@ async def main() -> None:
     filler_model = os.getenv("FILLER_MODEL", "claude-haiku-4-5")
     anthropic_key = require("ANTHROPIC_API_KEY")
 
+    # Pick specific mic/speaker by index (see `--list-devices`), or fall back to
+    # the Windows default. Routing output here is how you send the voice to your
+    # headset vs. desktop speakers.
+    in_idx = _int_env("AUDIO_INPUT_DEVICE")
+    out_idx = _int_env("AUDIO_OUTPUT_DEVICE")
     transport = LocalAudioTransport(
         LocalAudioTransportParams(
             audio_in_enabled=True,
@@ -75,6 +111,8 @@ async def main() -> None:
             # Silero VAD is what enables barge-in: it detects you talking over
             # the assistant so the pipeline can stop it mid-sentence.
             vad_analyzer=SileroVADAnalyzer(),
+            input_device_index=in_idx,
+            output_device_index=out_idx,
         )
     )
 
@@ -163,6 +201,9 @@ async def main() -> None:
     worker = PipelineWorker(pipeline, params=PipelineParams(allow_interruptions=True))
 
     print(f"Voice assistant  |  brain: {model}")
+    print(f"mic: device {in_idx if in_idx is not None else 'default'}  |  "
+          f"speaker: device {out_idx if out_idx is not None else 'default'} "
+          f"(run with --list-devices to see options)")
     print("Speak into your mic. Tell me how to talk, or ask me to change my voice.")
     print("Ctrl+C to stop.\n")
     await PipelineRunner().run(worker)
@@ -171,7 +212,10 @@ async def main() -> None:
 if __name__ == "__main__":
     import asyncio
 
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        print("\nbye.")
+    if "--list-devices" in sys.argv:
+        list_audio_devices()
+    else:
+        try:
+            asyncio.run(main())
+        except KeyboardInterrupt:
+            print("\nbye.")
