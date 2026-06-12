@@ -34,8 +34,8 @@ from dm_assistant.half_duplex import HalfDuplexGate
 from pipecat.audio.vad.silero import SileroVADAnalyzer
 from pipecat.frames.frames import TTSUpdateSettingsFrame
 from pipecat.pipeline.pipeline import Pipeline
-from pipecat.pipeline.runner import PipelineRunner
 from pipecat.pipeline.task import PipelineParams, PipelineWorker
+from pipecat.workers.runner import WorkerRunner
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
 from pipecat.processors.frame_processor import FrameDirection
@@ -215,7 +215,9 @@ async def main() -> None:
           f"(run with --list-devices to see options)")
     print("Speak into your mic. Tell me how to talk, or ask me to change my voice.")
     print("Ctrl+C to stop.\n")
-    await PipelineRunner().run(worker)
+    runner = WorkerRunner()
+    await runner.add_workers(worker)
+    await runner.run()
 
 
 if __name__ == "__main__":
