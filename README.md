@@ -68,8 +68,10 @@ the design tradeoffs (turn detection, barge-in, false turn-ends).
 | `src/dm_assistant/assistant.py` | Live assistant: system prompt, voice catalog, `set_voice` tool |
 | `src/dm_assistant/audio_sapi.py` | Zero-dep Windows speech output (offline demo) |
 | `src/dm_assistant/filler.py` | Live filler injector + transcript tap (Pipecat `FrameProcessor`s) |
+| `src/dm_assistant/half_duplex.py` | Mutes the mic while speaking (echo fix for open speakers) |
 | `src/demo_simulated.py` | Offline A/B demo |
-| `src/pipecat_agent.py` | **Live voice assistant** — real mic → Claude → voice |
+| `src/pipecat_agent.py` | **Cascaded live assistant** — mic → Deepgram → Claude → ElevenLabs |
+| `src/grok_agent.py` | **Grok speech-to-speech** — one model, audio in/out (faster) |
 
 ## Run the live voice assistant (real mic + keys)
 
@@ -101,6 +103,34 @@ faster/cheaper), `ELEVENLABS_VOICE_ID` (starting voice), and `FILLER_CONTEXTUAL=
 to make the filler react to your words. Barge-in (talk over it to cut it off) and
 semantic turn detection come from Pipecat's Silero VAD + local Smart Turn model.
 Cost at dev scale is a few cents per session.
+
+On open **speakers** the mic can hear the assistant and reply to itself (echo
+loop). Either use headphones, or set `HALF_DUPLEX=1` to mute the mic while it
+speaks (you lose barge-in). Pick a specific mic/speaker with `AUDIO_INPUT_DEVICE`
+/ `AUDIO_OUTPUT_DEVICE` — run `python src/pipecat_agent.py --list-devices` for the
+index numbers.
+
+## Faster alternative: Grok speech-to-speech (`src/grok_agent.py`)
+
+The cascaded agent masks ~1s of latency. A native **speech-to-speech** model
+removes most of it instead: xAI's Grok Voice Agent API takes audio in and emits
+audio out from one model over a WebSocket (~sub-1s), so there's nothing to mask —
+no Deepgram, no ElevenLabs, no filler.
+
+```
+mic ─▶ Grok Realtime (audio in → audio out) ─▶ speaker
+```
+
+```powershell
+# set XAI_API_KEY (and optionally GROK_VOICE=Ara|Rex|Sal|Eve|Leo) in .env
+python src/grok_agent.py
+```
+
+You still reshape *how* it talks by asking ("be more casual"); the voice is one of
+Grok's, fixed per session via `GROK_VOICE`. The tradeoff vs. the cascaded agent:
+much faster and simpler, but you give up the swappable brain, the ElevenLabs voice
+catalog + `set_voice` tool, and the latency-masking that makes the cascaded version
+an interesting build. Same `AUDIO_*` / `HALF_DUPLEX` options apply.
 
 See [`docs/architecture.md`](docs/architecture.md) for the full latency budget
 and the design tradeoffs (turn detection, barge-in, false turn-ends), and the

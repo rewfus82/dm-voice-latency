@@ -57,7 +57,13 @@ def _voice_catalog() -> str:
     return "\n".join(f"- {n}: {vibe}" for n, (_id, vibe) in VOICES.items())
 
 
-def build_system_prompt() -> str:
+def base_instructions() -> str:
+    """Persona + speaking style + style-adaptation — provider-agnostic.
+
+    Used as-is by the Grok speech-to-speech agent (which has its own fixed voice),
+    and extended with the ElevenLabs voice-catalog + set_voice tooling by
+    ``build_system_prompt`` for the cascaded agent.
+    """
     return (
         "You are a capable personal voice assistant having a spoken, back-and-forth "
         "conversation with one person.\n\n"
@@ -73,7 +79,14 @@ def build_system_prompt() -> str:
         "Adapting on request:\n"
         "- If the user tells you HOW to talk — a tone, persona, attitude, accent, or "
         "verbosity (e.g. 'talk like a stern lawyer', 'be more casual', 'keep it brief') — "
-        "adopt that style for the rest of the conversation, until they change it again.\n"
+        "adopt that style for the rest of the conversation, until they change it again."
+    )
+
+
+def build_system_prompt() -> str:
+    """Instructions for the cascaded agent — adds the ElevenLabs set_voice tooling."""
+    return (
+        base_instructions() + "\n"
         "- If their request also implies a different kind of VOICE (e.g. 'a soft voice', 'a "
         "stern woman', 'something deeper', 'a British-sounding voice'), ALSO call the "
         "set_voice tool, choosing the catalog voice whose description best matches. After "

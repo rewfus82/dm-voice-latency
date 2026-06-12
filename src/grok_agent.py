@@ -1,0 +1,114 @@
+"""Grok speech-to-speech mode — the faster, single-model alternative.
+
+One `GrokRealtimeLLMService` replaces the cascaded agent's whole STT + Claude + TTS
+trio: audio goes in, audio comes out, from one model over a WebSocket, with sub-1s
+time-to-first-audio. Because there's barely a gap, there's nothing to mask — no
+filler, no Deepgram, no ElevenLabs.
+
+What carries over: you still reshape how it talks by just asking ("be more casual",
+"like a stern lawyer") — that's in-conversation. What changes: the brain is Grok and
+the voice is one of Grok's (Ara/Rex/Sal/Eve/Leo), set via GROK_VOICE; the ElevenLabs
+set_voice tool and the latency-masking don't apply here.
+
+Needs XAI_API_KEY in .env. Run:
+    python src/grok_agent.py                 # talk to it
+    python src/grok_agent.py --list-devices  # pick a mic/speaker
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from dm_assistant import assistant
+from dm_assistant.half_duplex import HalfDuplexGate
+
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.services.xai.realtime.events import SessionProperties
+from pipecat.services.xai.realtime.llm import GrokRealtimeLLMService
+from pipecat.transports.local.audio import LocalAudioTransport, LocalAudioTransportParams
+
+# Reuse the cascaded agent's small runtime helpers (importing it has no side effects).
+from pipecat_agent import REPO_ROOT, _int_env, list_audio_devices, require
+
+GROK_VOICES = ("Ara", "Rex", "Sal", "Eve", "Leo")
+
+
+async def main() -> None:
+    load_dotenv(REPO_ROOT / ".env")
+
+    voice = os.getenv("GROK_VOICE", "Leo")
+    if voice not in GROK_VOICES:
+        print(f"GROK_VOICE={voice!r} not in {GROK_VOICES}; using 'Leo'.")
+        voice = "Leo"
+
+    in_idx = _int_env("AUDIO_INPUT_DEVICE")
+    out_idx = _int_env("AUDIO_OUTPUT_DEVICE")
+    half_duplex = os.getenv("HALF_DUPLEX", "0").lower() in ("1", "true", "yes")
+
+    transport = LocalAudioTransport(
+        LocalAudioTransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            vad_analyzer=SileroVADAnalyzer(),
+            input_device_index=in_idx,
+            output_device_index=out_idx,
+        )
+    )
+
+    # One service in place of STT + LLM + TTS. Persona/style live in instructions;
+    # voice is fixed for the session (Grok's own voices).
+    grok = GrokRealtimeLLMService(
+        api_key=require("XAI_API_KEY"),
+        session_properties=SessionProperties(
+            instructions=assistant.base_instructions(),
+            voice=voice,
+        ),
+    )
+
+    context = LLMContext()
+    aggregators = LLMContextAggregatorPair(context)
+
+    stages = [transport.input()]
+    if half_duplex:
+        stages.append(HalfDuplexGate())  # don't let it hear itself on open speakers
+    stages += [
+        aggregators.user(),
+        grok,                # audio in -> audio out (speech-to-speech)
+        transport.output(),
+        aggregators.assistant(),
+    ]
+    pipeline = Pipeline(stages)
+
+    worker = PipelineWorker(
+        pipeline, params=PipelineParams(allow_interruptions=not half_duplex)
+    )
+
+    mode = "half-duplex (no barge-in)" if half_duplex else "full-duplex (barge-in on)"
+    print(f"Grok speech-to-speech  |  voice: {voice}  |  {mode}")
+    print(f"mic: device {in_idx if in_idx is not None else 'default'}  |  "
+          f"speaker: device {out_idx if out_idx is not None else 'default'}")
+    print("Speak into your mic. Tell me how to talk. Ctrl+C to stop.\n")
+    await PipelineRunner().run(worker)
+
+
+if __name__ == "__main__":
+    import asyncio
+
+    if "--list-devices" in sys.argv:
+        list_audio_devices()
+    else:
+        try:
+            asyncio.run(main())
+        except KeyboardInterrupt:
+            print("\nbye.")
