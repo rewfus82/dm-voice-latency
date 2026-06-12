@@ -1,16 +1,16 @@
 """A/B demo: feel the latency-masking effect, no API keys required.
 
 Runs the SAME transcript twice through the orchestrator:
-    1. NAIVE  — no filler; the NPC is silent until the real answer is ready.
+    1. NAIVE  — no filler; the assistant is silent until the real answer is ready.
     2. MASKED — filler + real answer run concurrently.
 
 Prints a timeline for each and the headline number: perceived dead air (time
-from the player finishing to the NPC making ANY sound).
+from the speaker finishing to the assistant making ANY sound).
 
 Usage:
     python src/demo_simulated.py                 # print-only timing
     python src/demo_simulated.py --audio         # also speak via Windows SAPI
-    python src/demo_simulated.py --npc sybil --say "What of the northern mine?"
+    python src/demo_simulated.py --say "Why is the sky blue?"
 """
 
 from __future__ import annotations
@@ -43,12 +43,11 @@ async def run_once(persona, transcript, *, use_filler, speak) -> Report:
 
 async def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--npc", default="tom", choices=sorted(personas.PERSONAS))
-    ap.add_argument("--say", default="Barkeep, what do you know about the old mine to the north?")
+    ap.add_argument("--say", default="How does a rainbow form?")
     ap.add_argument("--audio", action="store_true", help="speak aloud via Windows SAPI")
     args = ap.parse_args()
 
-    persona = personas.PERSONAS[args.npc]
+    persona = personas.ASSISTANT
 
     speaker = None
     speak = None
@@ -60,8 +59,8 @@ async def main() -> None:
         else:
             print("(SAPI unavailable on this platform; running print-only.)\n")
 
-    print(f"NPC: {persona.name}")
-    print(f'Player: "{args.say}"\n')
+    print("Assistant")
+    print(f'You: "{args.say}"\n')
 
     try:
         for use_filler in (False, True):

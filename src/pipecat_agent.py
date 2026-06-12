@@ -1,11 +1,11 @@
-"""Live voice NPC — speak into your mic, an in-character NPC talks back.
+"""Live voice assistant — speak into your mic, an assistant talks back.
 
 This is the real-time counterpart to the offline demo. It wires a Pipecat
 pipeline on your local mic + speakers:
 
     mic ─▶ Deepgram STT ─▶ FillerInjector ─▶ Claude ─▶ ElevenLabs TTS ─▶ speaker
                               │
-                    instant in-character filler masks Claude's latency
+                    instant filler masks Claude's latency
 
 Requires a 3.13 virtualenv with `pip install -r requirements.txt` and a .env with
 ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID.
@@ -63,7 +63,7 @@ async def main() -> None:
 
     persona = assistant.ASSISTANT
     model = os.getenv("LLM_MODEL", "claude-opus-4-8")
-    # The filler uses a small, fast model so the in-character "thinking" beat is
+    # The filler uses a small, fast model so the "thinking" beat is
     # near-instant; the real reply uses the bigger LLM_MODEL above.
     filler_model = os.getenv("FILLER_MODEL", "claude-haiku-4-5")
     anthropic_key = require("ANTHROPIC_API_KEY")
@@ -72,8 +72,8 @@ async def main() -> None:
         LocalAudioTransportParams(
             audio_in_enabled=True,
             audio_out_enabled=True,
-            # Silero VAD is what enables barge-in: it detects the player talking
-            # over the NPC so the pipeline can stop the NPC mid-sentence.
+            # Silero VAD is what enables barge-in: it detects you talking over
+            # the assistant so the pipeline can stop it mid-sentence.
             vad_analyzer=SileroVADAnalyzer(),
         )
     )
@@ -84,7 +84,7 @@ async def main() -> None:
         # from pipecat.services.deepgram.flux for semantic turn detection later.)
     )
 
-    # The NPC brain. We deliberately leave temperature unset: it is removed on
+    # The assistant brain. We deliberately leave temperature unset: it is removed on
     # claude-opus-4-8 (a 400 error). Pipecat keeps it as Anthropic's NOT_GIVEN
     # sentinel and omits it, so this is safe. Replies are short and latency-
     # sensitive, so thinking stays off — the filler covers the gap, not reasoning.
@@ -93,10 +93,13 @@ async def main() -> None:
         settings=AnthropicLLMService.Settings(model=model, max_tokens=256),
     )
 
+    # Start with the Jarvis-ish default voice unless .env overrides it. The user
+    # can change voice mid-conversation via the set_voice tool.
+    starting_voice = os.getenv("ELEVENLABS_VOICE_ID") or assistant.default_voice_id()
     tts = ElevenLabsTTSService(
         api_key=require("ELEVENLABS_API_KEY"),
         settings=ElevenLabsTTSService.Settings(
-            voice=require("ELEVENLABS_VOICE_ID"),
+            voice=starting_voice,
             model="eleven_turbo_v2_5",  # low time-to-first-byte
         ),
     )
@@ -128,7 +131,7 @@ async def main() -> None:
 
     llm.register_function("set_voice", handle_set_voice)
 
-    # The tap (after STT) records the player's words; the filler (before TTS) reads
+    # The tap (after STT) records your words; the filler (before TTS) reads
     # them. Contextual reactions are opt-in (FILLER_CONTEXTUAL=1) because they add a
     # small gap before the filler; by default the filler is an instant canned beat.
     holder = TranscriptHolder()
@@ -145,18 +148,18 @@ async def main() -> None:
         [
             transport.input(),       # mic in (+ VAD for barge-in)
             stt,                     # speech -> text
-            TranscriptTap(holder),   # record player's words for the filler
-            aggregators.user(),      # record the player's turn
+            TranscriptTap(holder),   # record your words for the filler
+            aggregators.user(),      # record the user's turn
             llm,                     # Claude streams the real reply
             filler,                  # occasional filler, ahead of LLM audio
             tts,                     # text -> speech
             transport.output(),      # speaker out
-            aggregators.assistant(),  # record the NPC's turn
+            aggregators.assistant(),  # record the assistant's turn
         ]
     )
 
-    # allow_interruptions=True is what makes barge-in work: when the player
-    # speaks (Silero VAD fires), the NPC's current speech is cut off.
+    # allow_interruptions=True is what makes barge-in work: when you speak
+    # (Silero VAD fires), the assistant's current speech is cut off.
     worker = PipelineWorker(pipeline, params=PipelineParams(allow_interruptions=True))
 
     print(f"Voice assistant  |  brain: {model}")

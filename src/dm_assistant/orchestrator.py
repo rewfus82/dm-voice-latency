@@ -1,11 +1,11 @@
 """The latency-masking core: concurrent filler + real response.
 
-When a player's turn ends, `handle_turn` launches two producers at once:
+When a turn ends, `handle_turn` launches two producers at once:
 
-    filler path :  pick in-character line -> TTS  (fast, ~0.12s)
+    filler path :  pick instant filler line -> TTS  (fast, ~0.12s)
     response path: gate -> retrieve -> LLM -> TTS  (slow, ~1.0s+, streamed)
 
-Both feed audio segments into a single `Mouth` (the NPC can only say one thing
+Both feed audio segments into a single `Mouth` (the assistant can only say one thing
 at a time). The filler segment arrives first and starts playing almost
 immediately, so the *perceived* dead air collapses from ~1s to ~0.15s. The real
 work didn't get faster — we hid it behind something natural to say.
@@ -45,7 +45,7 @@ class Mouth:
 
     `speak` is an optional async callable (text) -> None for real audio. Without
     it, the Mouth sleeps for each segment's estimated utterance length so the
-    timeline still reflects a real speaking NPC.
+    timeline still reflects a real speaking assistant.
     """
 
     def __init__(self, speak=None) -> None:

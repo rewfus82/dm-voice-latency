@@ -1,40 +1,39 @@
-# DM Voice Latency Experiment
+# Voice Latency Experiment
 
-Can an AI NPC react to table conversation *fast enough to feel human*? A
-cascaded voice pipeline (STT → LLM → TTS) takes ~1s to produce a real answer —
-long enough to feel like dead air. This experiment demonstrates the fix real
-voice agents use: **don't shrink the latency, mask it** behind an instant,
-in-character filler ("Hmm, let me think...") while the real response is produced
-concurrently.
+Can a voice assistant react *fast enough to feel human*? A cascaded voice
+pipeline (STT → LLM → TTS) takes ~1s to produce a real answer — long enough to
+feel like dead air. This experiment demonstrates the fix real voice agents use:
+**don't shrink the latency, mask it** behind an instant filler ("Hmm, let me
+think...") while the real response is produced concurrently.
 
 It comes in two parts: an **offline A/B demo** that proves the trick with zero
-keys, and a **live voice NPC** you actually talk to over a microphone (Deepgram +
-Claude + ElevenLabs).
+keys, and a **live voice assistant** you actually talk to over a microphone
+(Deepgram + Claude + ElevenLabs).
 
 ## The result
 
 ```
 === NAIVE (response only) ===
-    [ 1.11s] response | Aye, the old mine to the north.
+    [ 1.12s] response | A rainbow forms when sunlight passes through raindrops.
     ...
-    -> perceived dead air: 1.11s
+    -> perceived dead air: 1.12s
 
 === MASKED (filler + response) ===
-    [ 0.12s] FILLER   | Now there's a question.
-    [ 1.66s] response | Aye, the old mine to the north.
+    [ 0.12s] FILLER   | Good question.
+    [ 1.12s] response | A rainbow forms when sunlight passes through raindrops.
     ...
     -> perceived dead air: 0.12s
 ```
 
-Same real work; perceived "the NPC is ignoring me" pause drops from **1.11s to
-0.12s**.
+Same real work; perceived "the assistant is ignoring me" pause drops from
+**1.12s to 0.12s**.
 
 ## Run the offline A/B demo (no API keys)
 
 ```bash
 python src/demo_simulated.py                 # print the A/B timeline
 python src/demo_simulated.py --audio         # also speak aloud (Windows SAPI)
-python src/demo_simulated.py --npc sybil --say "What of the northern mine?"
+python src/demo_simulated.py --say "Why is the sky blue?"
 ```
 
 The demo uses mock STT/LLM/TTS with latencies tuned to real 2026 streaming
@@ -43,11 +42,11 @@ built-in SAPI voice, so `--audio` needs nothing installed.
 
 ## How it works
 
-When the player's turn ends, the orchestrator launches two producers at once:
+When the speaker's turn ends, the orchestrator launches two producers at once:
 
 ```
 turn ends
-  ├─ filler path :  pick in-character line ─▶ TTS            (~0.12s)  ─┐
+  ├─ filler path :  pick instant filler line ─▶ TTS          (~0.12s)  ─┐
   └─ response path: gate ─▶ retrieve ─▶ LLM ─▶ TTS (streamed) (~1.0s+) ─┤
                                                                         ▼
                                                           Mouth (serial audio)

@@ -1,9 +1,12 @@
 """Generic voice assistant: persona is set by conversation, voice by a tool.
 
-Replaces the DM/NPC framing. The user can say things like "talk to me like a
-female lawyer with a stern voice" and the assistant will both (a) adopt that
-persona in its words — that's just the model following an in-context instruction —
-and (b) call the ``set_voice`` tool to switch to a matching voice.
+The user can say things like "talk to me like a female lawyer with a stern voice"
+and the assistant will both (a) adopt that persona in its words — that's just the
+model following an in-context instruction — and (b) call the ``set_voice`` tool to
+switch to a matching voice.
+
+It boots with a calm, articulate, lightly-witty manner and a refined British voice
+(a Jarvis-ish default), but every bit of that is overridable by just asking.
 """
 
 from __future__ import annotations
@@ -13,25 +16,17 @@ from pipecat.adapters.schemas.tools_schema import ToolsSchema
 
 from . import personas
 
-# Generic "thinking" fillers — plain, speakable, no persona flavor.
-ASSISTANT_FILLERS = (
-    "Hmm, let me think.",
-    "One sec.",
-    "Let me see.",
-    "Good question.",
-    "Right, so.",
-    "Okay, so.",
-    "Let me think about that.",
-    "Hmm.",
-)
+# The FillerInjector only reads name/style/fillers; reuse the shared persona.
+ASSISTANT = personas.ASSISTANT
 
 # name -> (ElevenLabs voice id, short vibe). Curated from the standard voice
 # library so the model can match a request to a voice. The vibes are what the
 # model reads to choose (e.g. "soft" -> Lily, "stern woman" -> Sarah).
 VOICES: dict[str, tuple[str, str]] = {
+    "George":  ("JBFqnCBsd6RMkjVDRZzb", "male, British, refined and articulate (Jarvis-like)"),
+    "Daniel":  ("onwK4e9ZLuTAKqWW03F9", "male, British, deep, authoritative"),
     "Roger":   ("CwhRBWXzGAHq8TQ4Fs17", "male, laid-back, casual"),
     "Brian":   ("nPczCjzI2devNBz1zQrb", "male, deep, resonant, calm"),
-    "George":  ("JBFqnCBsd6RMkjVDRZzb", "male, warm storyteller"),
     "Bill":    ("pqHfZKP75CvOlQylNhV4", "male, older, wise"),
     "Eric":    ("cjVigY5qzO86Huf0OWal", "male, smooth, trustworthy"),
     "Sarah":   ("EXAVITQu4vr4xnSDxMaL", "female, mature, confident, stern"),
@@ -42,14 +37,12 @@ VOICES: dict[str, tuple[str, str]] = {
     "River":   ("SAz9YHcvj6GT2YYXdXww", "neutral, relaxed"),
 }
 
-# A lightweight persona for the FillerInjector (it only reads name/style/fillers).
-ASSISTANT = personas.Persona(
-    key="assistant",
-    name="the assistant",
-    style="a warm, natural conversational partner",
-    fillers=ASSISTANT_FILLERS,
-    lore="",
-)
+# The voice it starts with — refined British, Jarvis-like.
+DEFAULT_VOICE = "George"
+
+
+def default_voice_id() -> str:
+    return VOICES[DEFAULT_VOICE][0]
 
 
 def voice_id_for(name: str) -> str | None:
@@ -66,8 +59,11 @@ def _voice_catalog() -> str:
 
 def build_system_prompt() -> str:
     return (
-        "You are a friendly, helpful voice assistant having a spoken, back-and-forth "
+        "You are a capable personal voice assistant having a spoken, back-and-forth "
         "conversation with one person.\n\n"
+        "Default manner:\n"
+        "- Calm, articulate, and lightly witty — polished and efficient, in the spirit of "
+        "a sharp personal assistant. Adopt a different manner the moment the user asks.\n\n"
         "Speaking style:\n"
         "- Your words are read aloud by a speech synthesizer. Output ONLY natural, "
         "speakable prose — no markdown, no bullet lists, no code blocks, no emoji, and no "

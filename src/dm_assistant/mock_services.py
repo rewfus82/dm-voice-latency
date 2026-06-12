@@ -47,22 +47,22 @@ class Audio:
 # --- Scripted "knowledge base" so the demo is coherent without a real LLM. -----
 # Keyed loosely by topic word found in the transcript.
 _SCRIPTED = {
-    "mine": (
-        "Aye, the old mine to the north. They closed it after the cave-in took "
-        "six men. "
-        "Folk say the lower shafts were never cleared. "
-        "If you're headed up there, mind the goblins that moved in last winter."
+    "rainbow": (
+        "A rainbow forms when sunlight passes through raindrops. "
+        "Each drop bends the light and splits it into its colors. "
+        "You see the result as an arc directly opposite the sun. "
+        "A double rainbow appears when the light reflects twice inside the drops."
     ),
     "default": (
-        "Can't say I've heard much about that. "
-        "But folk pass through here with all manner of tales. "
-        "Buy a round and someone'll talk."
+        "That's a good question. "
+        "I don't have a prepared answer queued up for it here. "
+        "But I can look into it and walk you through it."
     ),
 }
 
 
 class FillerService:
-    """Instant, in-character stall audio."""
+    """Instant stall audio."""
 
     async def synth(self, persona: personas.Persona) -> Audio:
         line = persona.pick_filler()
@@ -75,7 +75,7 @@ class MockLLM:
     instead of waiting for the whole reply (clause-level streaming)."""
 
     async def gate(self, transcript: str) -> bool:
-        """Is this turn actually addressed to the NPC? Cheap and fast."""
+        """Is this turn actually addressed to the assistant? Cheap and fast."""
         await asyncio.sleep(GATE_LATENCY)
         return True  # demo always answers; real gate would classify
 

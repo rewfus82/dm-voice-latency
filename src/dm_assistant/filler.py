@@ -1,10 +1,10 @@
-"""FillerInjector — a natural, in-character "thinking" beat that masks LLM latency.
+"""FillerInjector — a natural, "thinking" beat that masks LLM latency.
 
 The offline demo proved the masking idea; this is the live, human-feeling version.
-When the player finishes a turn, we buy a moment with a short in-character reaction
+When the user finishes a turn, we buy a moment with a short reaction
 *before* the real reply is ready — but a good one:
 
-  - **Contextual:** a tiny, fast model (Haiku) reads what the player just said and
+  - **Contextual:** a tiny, fast model (Haiku) reads what the user just said and
     reacts to it ("Hmm, the old mine..."), instead of a canned "let me think".
   - **Occasional:** humans don't go "hmm" before every sentence. We skip very
     short turns and only fire some of the time, so it doesn't grate.
@@ -16,14 +16,14 @@ the persona's bank, so the beat is always there.
 
 Two processors cooperate:
 
-  - ``TranscriptTap`` sits right after the STT and records the player's words into
+  - ``TranscriptTap`` sits right after the STT and records the user's words into
     a shared ``TranscriptHolder`` as they stream in. This is the reliable place to
     read the transcript — by the time end-of-turn reaches the filler downstream,
     the words are already captured.
   - ``FillerInjector`` sits IMMEDIATELY BEFORE the TTS (after the LLM). End-of-turn
-    is a system frame that reaches it the instant the player stops — ahead of the
+    is a system frame that reaches it the instant the user stops — ahead of the
     LLM's text, which only arrives after time-to-first-token — so the filler always
-    lands first. It reads the holder to react in character.
+    lands first. It reads the holder to react to your words.
 """
 
 from __future__ import annotations
@@ -51,13 +51,13 @@ from . import personas
 
 @dataclass
 class TranscriptHolder:
-    """Shared slot for the player's current-turn transcript."""
+    """Shared slot for the user's current-turn transcript."""
 
     text: str = ""
 
 
 class TranscriptTap(FrameProcessor):
-    """Records the player's words into the holder. Place right after the STT.
+    """Records the user's words into the holder. Place right after the STT.
 
     Resets on turn start and accumulates final transcripts, so by end-of-turn the
     holder has this turn's words (and never a stale previous turn's).
@@ -79,7 +79,7 @@ class TranscriptTap(FrameProcessor):
 
 
 class FillerInjector(FrameProcessor):
-    """Emits an occasional, contextual in-character filler while the real reply cooks."""
+    """Emits an occasional, contextual filler while the real reply cooks."""
 
     def __init__(
         self,
@@ -98,7 +98,7 @@ class FillerInjector(FrameProcessor):
         self._holder = holder
         self._client = AsyncAnthropic(api_key=api_key)
         self._model = model
-        # Contextual fillers react to the player's words, but need a (fast) model
+        # Contextual fillers react to the user's words, but need a (fast) model
         # call — which adds a small gap *before* the filler. Off by default so the
         # filler stays instant; flip on if you want reactions and accept the beat.
         self._contextual = contextual
@@ -108,15 +108,15 @@ class FillerInjector(FrameProcessor):
         self._armed = True
         self._system = (
             f"You are {persona.name}, {persona.style}. The user message is the line a "
-            "player just said to you at the table. Reply with a VERY short (2-6 word) "
-            "in-character reaction that buys a beat before you actually answer — echo a "
+            "user just said to you. Reply with a VERY short (2-6 word) "
+            "reaction that buys a beat before you actually answer — echo a "
             "key word, grunt, or think aloud (e.g. \"Hm, the old mine...\"). Do NOT answer "
             "the question or reveal any information. Plain speakable text only: no quotes, "
             "no markup, no stage directions."
         )
 
-    def _should_fire(self, player_text: str) -> bool:
-        words = len(player_text.split())
+    def _should_fire(self, user_text: str) -> bool:
+        words = len(user_text.split())
         # Skip only when we KNOW the turn was tiny (a known short utterance). If we
         # have no transcript yet (words == 0), don't suppress — fall through to the
         # probability roll so the beat doesn't silently disappear.
@@ -124,14 +124,14 @@ class FillerInjector(FrameProcessor):
             return False
         return random.random() < self._fire_probability
 
-    async def _contextual_filler(self, player_text: str) -> str | None:
+    async def _contextual_filler(self, user_text: str) -> str | None:
         try:
             msg = await asyncio.wait_for(
                 self._client.messages.create(
                     model=self._model,
                     max_tokens=24,
                     system=self._system,
-                    messages=[{"role": "user", "content": player_text}],
+                    messages=[{"role": "user", "content": user_text}],
                 ),
                 timeout=self._timeout,
             )
@@ -150,11 +150,11 @@ class FillerInjector(FrameProcessor):
             self._armed = False
         elif isinstance(frame, UserStoppedSpeakingFrame) and self._armed:
             self._armed = False
-            player_text = self._holder.text
-            if self._should_fire(player_text):
+            user_text = self._holder.text
+            if self._should_fire(user_text):
                 line = None
-                if self._contextual and player_text:
-                    line = await self._contextual_filler(player_text)
+                if self._contextual and user_text:
+                    line = await self._contextual_filler(user_text)
                 line = line or self._persona.pick_filler()  # instant, no gap
                 logger.debug(f"FillerInjector: emitting filler {line!r}")
                 await self.push_frame(TTSSpeakFrame(line), FrameDirection.DOWNSTREAM)
