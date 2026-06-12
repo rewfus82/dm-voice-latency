@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dm_assistant import assistant
 from dm_assistant.filler import FillerInjector, TranscriptHolder, TranscriptTap
+from dm_assistant.half_duplex import HalfDuplexGate
 
 # --- Pipecat imports (verified against installed pipecat) ----------------------
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -174,6 +175,9 @@ async def main() -> None:
     # small gap before the filler; by default the filler is an instant canned beat.
     holder = TranscriptHolder()
     contextual = os.getenv("FILLER_CONTEXTUAL", "0").lower() in ("1", "true", "yes")
+    # Half-duplex: mute the mic while the assistant speaks so it can't hear itself
+    # on open speakers. Disables barge-in (you can't interrupt it).
+    half_duplex = os.getenv("HALF_DUPLEX", "0").lower() in ("1", "true", "yes")
     filler = FillerInjector(
         persona,
         holder=holder,
@@ -182,25 +186,30 @@ async def main() -> None:
         contextual=contextual,
     )
 
-    pipeline = Pipeline(
-        [
-            transport.input(),       # mic in (+ VAD for barge-in)
-            stt,                     # speech -> text
-            TranscriptTap(holder),   # record your words for the filler
-            aggregators.user(),      # record the user's turn
-            llm,                     # Claude streams the real reply
-            filler,                  # occasional filler, ahead of LLM audio
-            tts,                     # text -> speech
-            transport.output(),      # speaker out
-            aggregators.assistant(),  # record the assistant's turn
-        ]
+    stages = [transport.input()]            # mic in (+ VAD for barge-in)
+    if half_duplex:
+        stages.append(HalfDuplexGate())     # mute mic while assistant speaks
+    stages += [
+        stt,                     # speech -> text
+        TranscriptTap(holder),   # record your words for the filler
+        aggregators.user(),      # record the user's turn
+        llm,                     # Claude streams the real reply
+        filler,                  # occasional filler, ahead of LLM audio
+        tts,                     # text -> speech
+        transport.output(),      # speaker out
+        aggregators.assistant(),  # record the assistant's turn
+    ]
+    pipeline = Pipeline(stages)
+
+    # Barge-in (interrupt the assistant by talking over it) needs the mic live
+    # while it speaks — which is exactly what causes self-talk on open speakers.
+    # So half-duplex turns interruptions off.
+    worker = PipelineWorker(
+        pipeline, params=PipelineParams(allow_interruptions=not half_duplex)
     )
 
-    # allow_interruptions=True is what makes barge-in work: when you speak
-    # (Silero VAD fires), the assistant's current speech is cut off.
-    worker = PipelineWorker(pipeline, params=PipelineParams(allow_interruptions=True))
-
-    print(f"Voice assistant  |  brain: {model}")
+    mode = "half-duplex (no barge-in)" if half_duplex else "full-duplex (barge-in on)"
+    print(f"Voice assistant  |  brain: {model}  |  {mode}")
     print(f"mic: device {in_idx if in_idx is not None else 'default'}  |  "
           f"speaker: device {out_idx if out_idx is not None else 'default'} "
           f"(run with --list-devices to see options)")
