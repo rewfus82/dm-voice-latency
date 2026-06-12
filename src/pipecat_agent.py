@@ -41,15 +41,22 @@ from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
 from pipecat.transports.local.audio import LocalAudioTransport, LocalAudioTransportParams
 
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
 def require(name: str) -> str:
     value = os.getenv(name)
     if not value:
-        sys.exit(f"Missing {name}. Copy .env.example to .env and fill it in.")
+        sys.exit(
+            f"{name} is not set. Add it to {REPO_ROOT / '.env'} "
+            "(copy .env.example if you haven't), then re-run."
+        )
     return value
 
 
 async def main() -> None:
-    load_dotenv()
+    # Load .env from the repo root so it works no matter where you run from.
+    load_dotenv(REPO_ROOT / ".env")
 
     persona = personas.PERSONAS[os.getenv("NPC", "tom")]
     model = os.getenv("LLM_MODEL", "claude-opus-4-8")
@@ -98,9 +105,9 @@ async def main() -> None:
         [
             transport.input(),         # mic in (+ VAD for barge-in)
             stt,                       # speech -> text
-            FillerInjector(persona),   # instant in-character filler on turn-end
             aggregators.user(),        # record the player's turn
             llm,                       # Claude streams the real reply
+            FillerInjector(persona),   # instant filler on turn-end, ahead of LLM audio
             tts,                       # text -> speech
             transport.output(),        # speaker out
             aggregators.assistant(),   # record the NPC's turn

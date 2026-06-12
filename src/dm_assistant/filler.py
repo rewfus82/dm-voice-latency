@@ -6,12 +6,19 @@ think...") toward the TTS — *before* the LLM has produced anything. The filler
 reaches the speaker in ~150ms while Claude is still generating the real reply
 behind it, so the NPC reacts immediately instead of sitting in dead air.
 
-Placement: put this processor BEFORE the LLM in the pipeline (after STT). A
-TTSSpeakFrame pushed from here flows past the LLM (which ignores it) and hits the
-TTS ahead of the generated response, preserving "stall, then answer".
+Placement matters: put this processor IMMEDIATELY BEFORE the TTS (i.e. after the
+LLM). The TTS synthesizes frames in arrival order, so the filler must reach it
+before the LLM's text. End-of-turn is a *system* frame that propagates straight
+through to us the instant the player stops, while the LLM's text only arrives
+after its time-to-first-token (~0.5s+) — so a filler emitted here always lands
+first. (Placing this before the user aggregator instead lets the aggregator's
+context frame trigger the LLM and the generated audio reach the TTS first, which
+makes the NPC say the filler AFTER the answer.)
 """
 
 from __future__ import annotations
+
+from loguru import logger
 
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
@@ -52,6 +59,7 @@ class FillerInjector(FrameProcessor):
         elif isinstance(frame, UserStoppedSpeakingFrame) and self._armed:
             self._armed = False
             line = self._persona.pick_filler()
+            logger.debug(f"FillerInjector: emitting filler {line!r}")
             # Push the filler downstream toward the TTS, ahead of the LLM output.
             await self.push_frame(TTSSpeakFrame(line), FrameDirection.DOWNSTREAM)
 
