@@ -4,6 +4,7 @@ __pycache__/
 venv/
 .env
 *.wav
+campaigns/        # DM companion per-campaign data (assets, transcripts, recaps, state)
 .DS_Store
 .idea/
 .vscode/

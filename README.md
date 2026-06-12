@@ -1,4 +1,62 @@
-# Voice Latency Experiment
+# DM Voice — real-time RPG voice tooling
+
+Two things live here:
+
+1. **Dungeon Master companion (Discord)** — `src/dm_companion/` — the current focus.
+   A Discord bot that joins your table's voice channel, hears **every** player, and
+   quietly feeds *you* (the DM) private text help. See below.
+2. **Voice latency experiments** — `src/pipecat_agent.py`, `src/grok_agent.py`, and the
+   offline A/B demo — earlier local 1:1 voice agents exploring the latency-masking trick.
+   Documented further down.
+
+---
+
+## Dungeon Master companion (Discord)
+
+A bot that sits in the table's voice channel and **proactively** posts short, useful
+notes (rules, stats, lore, reminders, suggestions) to a **private channel only you read** —
+silent by default. The brain is **Grok 4.1 Fast** (cheap, with prompt caching); there is
+**no TTS** (text only).
+
+**Diarization is free.** Discord delivers a *separate audio stream per user*, so "who
+said what" is just their Discord identity — no acoustic diarization.
+
+```
+Discord voice channel ──(per-user PCM)──▶ Deepgram STT (per speaker)
+   └─ rolling diarized transcript + session log (campaigns/<name>/sessions/*.jsonl)
+        └─ proactive engine (debounce · rate-limit · de-dupe)
+             └─ Grok 4.1 Fast ──▶ one short line, or nothing ──▶ #dm-assist (DM only)
+```
+
+### Run it
+
+```powershell
+.venv\Scripts\activate
+pip install -r requirements-companion.txt    # discord.py + voice-recv + PyNaCl
+python -m dm_companion
+```
+
+`.env` needs: `DISCORD_BOT_TOKEN`, `DISCORD_VOICE_CHANNEL_ID`, `DM_ASSIST_CHANNEL_ID`,
+plus the `XAI_API_KEY` and `DEEPGRAM_API_KEY` you already have. (`GROK_TEXT_MODEL`
+defaults to `grok-4-1-fast`.) See `.env.example`.
+
+### One-time Discord setup
+
+1. Create an application + **bot** in the Discord Developer Portal; under *Bot*, enable
+   the **Server Members Intent** (and Voice State). Copy the **bot token**.
+2. Invite the bot to your server with **Connect** (voice) + **Read/Send Messages** perms.
+3. Make a private **#dm-assist** text channel only you can read; copy its ID and the
+   voice channel's ID (Discord → Developer Mode → right-click → Copy ID).
+4. **ffmpeg** is recommended on PATH (`winget install Gyan.FFmpeg`) — needed for audio
+   playback in a later phase; voice *receive* decodes Opus via the bundled libopus.
+
+This is **Phase 1** (the core listening loop). The roadmap — cross-session memory/recaps,
+a pluggable knowledge pack (your rulebook/lore folder), game-state tracking, slash
+commands, and media generation — is in the plan file.
+
+---
+
+## Voice latency experiments (earlier work)
 
 Can a voice assistant react *fast enough to feel human*? A cascaded voice
 pipeline (STT → LLM → TTS) takes ~1s to produce a real answer — long enough to
