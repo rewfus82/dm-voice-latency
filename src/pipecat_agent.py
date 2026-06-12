@@ -1,85 +1,125 @@
-"""REFERENCE: the same filler-masking pattern on a real Pipecat pipeline.
+"""Live voice NPC — speak into your mic, an in-character NPC talks back.
 
-This file is illustrative — it shows where real providers and the concurrent
-filler plug in. It needs `pip install -r requirements.txt` and API keys
-(DEEPGRAM_API_KEY, your LLM key, CARTESIA_API_KEY) to run, and a Pipecat
-transport (e.g. a LiveKit/Daily room or local audio). The orchestration idea is
-identical to `dm_assistant.orchestrator`: on turn-end, emit an instant filler
-while the real STT→LLM→TTS response streams in behind it.
+This is the real-time counterpart to the offline demo. It wires a Pipecat
+pipeline on your local mic + speakers:
 
-Docs: https://docs.pipecat.ai  /  https://docs.livekit.io/agents
+    mic ─▶ Deepgram STT ─▶ FillerInjector ─▶ Claude ─▶ ElevenLabs TTS ─▶ speaker
+                              │
+                    instant in-character filler masks Claude's latency
+
+Requires a 3.13 virtualenv with `pip install -r requirements.txt` and a .env with
+ANTHROPIC_API_KEY, DEEPGRAM_API_KEY, ELEVENLABS_API_KEY, ELEVENLABS_VOICE_ID.
+See the README. (The offline `demo_simulated.py` needs none of this.)
+
+NOTE: exact Pipecat 1.3 import paths / signatures are verified against the
+installed package — see the comments where a name was confirmed.
 """
 
 from __future__ import annotations
 
 import os
-import random
+import sys
+from pathlib import Path
 
-# These imports are intentionally guarded so the file can live in the repo
-# without the heavy deps installed; the demo you actually run is
-# `src/demo_simulated.py`.
-try:
-    from pipecat.frames.frames import TTSSpeakFrame
-    from pipecat.pipeline.pipeline import Pipeline
-    from pipecat.pipeline.runner import PipelineRunner
-    from pipecat.pipeline.task import PipelineTask
-    from pipecat.processors.frame_processor import FrameProcessor
-    from pipecat.services.cartesia.tts import CartesiaTTSService
-    from pipecat.services.deepgram.stt import DeepgramSTTService
-    # Swap for your provider; the pattern is provider-agnostic.
-    from pipecat.services.openai.llm import OpenAILLMService
-    _PIPECAT_AVAILABLE = True
-except ImportError:  # pragma: no cover - reference module
-    _PIPECAT_AVAILABLE = False
+from dotenv import load_dotenv
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-FILLERS = ("Hmm. Let me think...", "Aye, well...", "Now there's a question.")
+from dm_assistant import personas
+from dm_assistant.filler import FillerInjector
 
-
-class FillerInjector(FrameProcessor):
-    """On user-stopped-speaking, immediately push a filler TTS frame downstream
-    so the NPC makes a sound while the LLM is still producing the real reply.
-
-    In a real build you'd gate this (only fire if the turn is addressed to the
-    NPC and turn-detection confidence is high) and keep fillers short so a
-    barge-in over them feels natural. See docs/architecture.md.
-    """
-
-    async def process_frame(self, frame, direction):
-        await super().process_frame(frame, direction)
-        # Pseudo: react to your transport's "user stopped speaking" event.
-        if getattr(frame, "user_stopped_speaking", False):
-            await self.push_frame(TTSSpeakFrame(random.choice(FILLERS)))
-        await self.push_frame(frame, direction)
+# --- Pipecat imports (verified against installed pipecat) ----------------------
+from pipecat.audio.vad.silero import SileroVADAnalyzer
+from pipecat.pipeline.pipeline import Pipeline
+from pipecat.pipeline.runner import PipelineRunner
+from pipecat.pipeline.task import PipelineParams, PipelineWorker
+from pipecat.processors.aggregators.llm_context import LLMContext
+from pipecat.processors.aggregators.llm_response_universal import LLMContextAggregatorPair
+from pipecat.services.anthropic.llm import AnthropicLLMService
+from pipecat.services.deepgram.stt import DeepgramSTTService
+from pipecat.services.elevenlabs.tts import ElevenLabsTTSService
+from pipecat.transports.local.audio import LocalAudioTransport, LocalAudioTransportParams
 
 
-def build_pipeline():
-    if not _PIPECAT_AVAILABLE:
-        raise RuntimeError(
-            "Pipecat not installed. This module is a reference sketch; run "
-            "`python src/demo_simulated.py` for the working experiment."
+def require(name: str) -> str:
+    value = os.getenv(name)
+    if not value:
+        sys.exit(f"Missing {name}. Copy .env.example to .env and fill it in.")
+    return value
+
+
+async def main() -> None:
+    load_dotenv()
+
+    persona = personas.PERSONAS[os.getenv("NPC", "tom")]
+    model = os.getenv("LLM_MODEL", "claude-opus-4-8")
+
+    transport = LocalAudioTransport(
+        LocalAudioTransportParams(
+            audio_in_enabled=True,
+            audio_out_enabled=True,
+            # Silero VAD is what enables barge-in: it detects the player talking
+            # over the NPC so the pipeline can stop the NPC mid-sentence.
+            vad_analyzer=SileroVADAnalyzer(),
         )
-    stt = DeepgramSTTService(api_key=os.environ["DEEPGRAM_API_KEY"])
-    llm = OpenAILLMService(api_key=os.environ["OPENAI_API_KEY"], model="gpt-4.1")
-    tts = CartesiaTTSService(api_key=os.environ["CARTESIA_API_KEY"], voice_id="...")
+    )
 
-    # transport (mic/speaker or a LiveKit/Daily room) goes at both ends.
-    return Pipeline([
-        # transport.input(),
-        stt,
-        FillerInjector(),   # instant in-character stall
-        llm,                # real reasoned response (replace with your LangGraph node)
-        tts,
-        # transport.output(),
-    ])
+    stt = DeepgramSTTService(
+        api_key=require("DEEPGRAM_API_KEY"),
+        # nova-3 = strong, low-latency streaming STT. (Swap in DeepgramFluxSTTService
+        # from pipecat.services.deepgram.flux for semantic turn detection later.)
+    )
 
+    # The NPC brain. We deliberately leave temperature unset: it is removed on
+    # claude-opus-4-8 (a 400 error). Pipecat keeps it as Anthropic's NOT_GIVEN
+    # sentinel and omits it, so this is safe. Replies are short and latency-
+    # sensitive, so thinking stays off — the filler covers the gap, not reasoning.
+    llm = AnthropicLLMService(
+        api_key=require("ANTHROPIC_API_KEY"),
+        settings=AnthropicLLMService.Settings(model=model, max_tokens=256),
+    )
 
-async def main():  # pragma: no cover - reference
-    task = PipelineTask(build_pipeline())
-    await PipelineRunner().run(task)
+    tts = ElevenLabsTTSService(
+        api_key=require("ELEVENLABS_API_KEY"),
+        settings=ElevenLabsTTSService.Settings(
+            voice=require("ELEVENLABS_VOICE_ID"),
+            model="eleven_turbo_v2_5",  # low time-to-first-byte
+        ),
+    )
+
+    # Seed the conversation with the persona's system prompt so Claude stays in
+    # character and speakable (no markdown / stage directions in the spoken reply).
+    context = LLMContext(
+        messages=[{"role": "system", "content": persona.system_prompt()}]
+    )
+    aggregators = LLMContextAggregatorPair(context)
+
+    pipeline = Pipeline(
+        [
+            transport.input(),         # mic in (+ VAD for barge-in)
+            stt,                       # speech -> text
+            FillerInjector(persona),   # instant in-character filler on turn-end
+            aggregators.user(),        # record the player's turn
+            llm,                       # Claude streams the real reply
+            tts,                       # text -> speech
+            transport.output(),        # speaker out
+            aggregators.assistant(),   # record the NPC's turn
+        ]
+    )
+
+    # allow_interruptions=True is what makes barge-in work: when the player
+    # speaks (Silero VAD fires), the NPC's current speech is cut off.
+    worker = PipelineWorker(pipeline, params=PipelineParams(allow_interruptions=True))
+
+    print(f"NPC: {persona.name}  |  brain: {model}")
+    print("Speak into your mic. Ctrl+C to stop.\n")
+    await PipelineRunner().run(worker)
 
 
 if __name__ == "__main__":
-    raise SystemExit(
-        "Reference module — see docstring. Run: python src/demo_simulated.py"
-    )
+    import asyncio
+
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        print("\nbye.")

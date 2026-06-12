@@ -1,7 +1,12 @@
-# The simulated demo (src/demo_simulated.py) needs NONE of these — it runs on
-# the standard library plus Windows SAPI. These are only for the real-time
-# reference pipeline in src/pipecat_agent.py.
+# The OFFLINE demo (src/demo_simulated.py) needs NONE of these — it runs on the
+# standard library plus Windows SAPI, on your system Python.
+#
+# These are for the LIVE voice NPC (src/pipecat_agent.py). Pipecat supports
+# Python 3.11–3.13 (NOT 3.14), so install these into a 3.13 virtualenv:
+#
+#     py -3.13 -m venv .venv
+#     .venv\Scripts\activate
+#     pip install -r requirements.txt
 
-pipecat-ai[deepgram,cartesia,openai,silero]>=0.0.40
-# Optional alternative transport / turn-detection:
-# livekit-agents>=0.11
+pipecat-ai[anthropic,deepgram,elevenlabs,silero,local]>=1.3.0
+python-dotenv>=1.0
