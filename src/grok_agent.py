@@ -79,9 +79,14 @@ class _GrokRealtimeFixed(GrokRealtimeLLMService):
         await asyncio.sleep(0.5)  # let the server's session.created arrive first
         try:
             await self.send_client_event(events.SessionUpdateEvent(session=self._initial_sp))
-            logger.debug("Sent initial Grok session.update (instructions + voice).")
+            logger.info(f"GROK DIAG: sent session.update (voice={self._initial_sp.voice})")
         except Exception as e:
-            logger.warning(f"Grok initial session.update failed: {e}")
+            logger.warning(f"GROK DIAG: session.update send FAILED: {e}")
+
+    async def _handle_evt_session_updated(self, evt) -> None:
+        # If we see this, the server accepted our update and the session is ready.
+        logger.info("GROK DIAG: session.updated received — session is READY.")
+        await super()._handle_evt_session_updated(evt)
 
 
 async def main() -> None:
