@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from dm_assistant import personas
-from dm_assistant.filler import FillerInjector
+from dm_assistant.filler import FillerInjector, TranscriptHolder, TranscriptTap
 
 # --- Pipecat imports (verified against installed pipecat) ----------------------
 from pipecat.audio.vad.silero import SileroVADAnalyzer
@@ -105,20 +105,29 @@ async def main() -> None:
     )
     aggregators = LLMContextAggregatorPair(context)
 
-    # Reads the player's last line from the shared context to react in character.
+    # The tap (after STT) records the player's words; the filler (before TTS) reads
+    # them. Contextual reactions are opt-in (FILLER_CONTEXTUAL=1) because they add a
+    # small gap before the filler; by default the filler is an instant canned beat.
+    holder = TranscriptHolder()
+    contextual = os.getenv("FILLER_CONTEXTUAL", "0").lower() in ("1", "true", "yes")
     filler = FillerInjector(
-        persona, context=context, api_key=anthropic_key, model=filler_model
+        persona,
+        holder=holder,
+        api_key=anthropic_key,
+        model=filler_model,
+        contextual=contextual,
     )
 
     pipeline = Pipeline(
         [
-            transport.input(),     # mic in (+ VAD for barge-in)
-            stt,                   # speech -> text
-            aggregators.user(),    # record the player's turn
-            llm,                   # Claude streams the real reply
-            filler,                # occasional contextual filler, ahead of LLM audio
-            tts,                   # text -> speech
-            transport.output(),    # speaker out
+            transport.input(),       # mic in (+ VAD for barge-in)
+            stt,                     # speech -> text
+            TranscriptTap(holder),   # record player's words for the filler
+            aggregators.user(),      # record the player's turn
+            llm,                     # Claude streams the real reply
+            filler,                  # occasional filler, ahead of LLM audio
+            tts,                     # text -> speech
+            transport.output(),      # speaker out
             aggregators.assistant(),  # record the NPC's turn
         ]
     )

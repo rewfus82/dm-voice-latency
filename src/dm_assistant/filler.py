@@ -6,23 +6,31 @@ When the player finishes a turn, we buy a moment with a short in-character react
 
   - **Contextual:** a tiny, fast model (Haiku) reads what the player just said and
     reacts to it ("Hmm, the old mine..."), instead of a canned "let me think".
-  - **Occasional:** humans don't go "hmm" before every sentence. We skip short
-    turns and only fire some of the time, so it doesn't grate.
+  - **Occasional:** humans don't go "hmm" before every sentence. We skip very
+    short turns and only fire some of the time, so it doesn't grate.
   - **Speakable:** plain text only — no stage directions like ``*wipes a mug*``,
     which a TTS would read aloud literally.
 
 If the contextual call is slow or fails, we fall back to a clean canned line from
 the persona's bank, so the beat is always there.
 
-Placement: put this IMMEDIATELY BEFORE the TTS (after the LLM). End-of-turn is a
-system frame that reaches us the instant the player stops, while the LLM's text
-only arrives after its time-to-first-token — so the filler always lands first.
+Two processors cooperate:
+
+  - ``TranscriptTap`` sits right after the STT and records the player's words into
+    a shared ``TranscriptHolder`` as they stream in. This is the reliable place to
+    read the transcript — by the time end-of-turn reaches the filler downstream,
+    the words are already captured.
+  - ``FillerInjector`` sits IMMEDIATELY BEFORE the TTS (after the LLM). End-of-turn
+    is a system frame that reaches it the instant the player stops — ahead of the
+    LLM's text, which only arrives after time-to-first-token — so the filler always
+    lands first. It reads the holder to react in character.
 """
 
 from __future__ import annotations
 
 import asyncio
 import random
+from dataclasses import dataclass
 
 from anthropic import AsyncAnthropic
 from loguru import logger
@@ -30,29 +38,44 @@ from loguru import logger
 from pipecat.frames.frames import (
     BotStartedSpeakingFrame,
     Frame,
+    InterimTranscriptionFrame,
+    TranscriptionFrame,
     TTSSpeakFrame,
     UserStartedSpeakingFrame,
     UserStoppedSpeakingFrame,
 )
-from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.frame_processor import FrameDirection, FrameProcessor
 
 from . import personas
 
 
-def _text_of(content) -> str:
-    """Flatten an LLM message's content (str or list of blocks) to plain text."""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(block.get("text", ""))
-        return " ".join(parts)
-    return ""
+@dataclass
+class TranscriptHolder:
+    """Shared slot for the player's current-turn transcript."""
+
+    text: str = ""
+
+
+class TranscriptTap(FrameProcessor):
+    """Records the player's words into the holder. Place right after the STT.
+
+    Resets on turn start and accumulates final transcripts, so by end-of-turn the
+    holder has this turn's words (and never a stale previous turn's).
+    """
+
+    def __init__(self, holder: TranscriptHolder) -> None:
+        super().__init__()
+        self._holder = holder
+
+    async def process_frame(self, frame: Frame, direction: FrameDirection) -> None:
+        await super().process_frame(frame, direction)
+        if isinstance(frame, UserStartedSpeakingFrame):
+            self._holder.text = ""
+        elif isinstance(frame, TranscriptionFrame) and not isinstance(
+            frame, InterimTranscriptionFrame
+        ):
+            self._holder.text = f"{self._holder.text} {frame.text}".strip()
+        await self.push_frame(frame, direction)
 
 
 class FillerInjector(FrameProcessor):
@@ -62,18 +85,23 @@ class FillerInjector(FrameProcessor):
         self,
         persona: personas.Persona,
         *,
-        context: LLMContext,
+        holder: TranscriptHolder,
         api_key: str,
         model: str = "claude-haiku-4-5",
+        contextual: bool = False,
         fire_probability: float = 0.6,
         min_words: int = 3,
         timeout_secs: float = 0.8,
     ) -> None:
         super().__init__()
         self._persona = persona
-        self._context = context
+        self._holder = holder
         self._client = AsyncAnthropic(api_key=api_key)
         self._model = model
+        # Contextual fillers react to the player's words, but need a (fast) model
+        # call — which adds a small gap *before* the filler. Off by default so the
+        # filler stays instant; flip on if you want reactions and accept the beat.
+        self._contextual = contextual
         self._fire_probability = fire_probability
         self._min_words = min_words
         self._timeout = timeout_secs
@@ -87,15 +115,13 @@ class FillerInjector(FrameProcessor):
             "no markup, no stage directions."
         )
 
-    def _last_user_text(self) -> str:
-        for msg in reversed(self._context.get_messages()):
-            if isinstance(msg, dict) and msg.get("role") == "user":
-                return _text_of(msg.get("content", "")).strip()
-        return ""
-
     def _should_fire(self, player_text: str) -> bool:
-        if len(player_text.split()) < self._min_words:
-            return False  # quick exchanges feel more natural with no "hmm"
+        words = len(player_text.split())
+        # Skip only when we KNOW the turn was tiny (a known short utterance). If we
+        # have no transcript yet (words == 0), don't suppress — fall through to the
+        # probability roll so the beat doesn't silently disappear.
+        if 0 < words < self._min_words:
+            return False
         return random.random() < self._fire_probability
 
     async def _contextual_filler(self, player_text: str) -> str | None:
@@ -124,9 +150,12 @@ class FillerInjector(FrameProcessor):
             self._armed = False
         elif isinstance(frame, UserStoppedSpeakingFrame) and self._armed:
             self._armed = False
-            player_text = self._last_user_text()
+            player_text = self._holder.text
             if self._should_fire(player_text):
-                line = await self._contextual_filler(player_text) or self._persona.pick_filler()
+                line = None
+                if self._contextual and player_text:
+                    line = await self._contextual_filler(player_text)
+                line = line or self._persona.pick_filler()  # instant, no gap
                 logger.debug(f"FillerInjector: emitting filler {line!r}")
                 await self.push_frame(TTSSpeakFrame(line), FrameDirection.DOWNSTREAM)
 
