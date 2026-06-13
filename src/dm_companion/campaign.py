@@ -31,3 +31,15 @@ class Campaign:
     def new_session_log_path(self) -> Path:
         stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%S")
         return self.sessions / f"{stamp}.jsonl"
+
+    def latest_session_log(self) -> Path | None:
+        logs = sorted(self.sessions.glob("*.jsonl"))
+        return logs[-1] if logs else None
+
+    def recap_path_for(self, session_log: Path) -> Path:
+        return self.recaps / f"{session_log.stem}.md"
+
+    def latest_recaps(self, n: int = 1) -> list[Path]:
+        """Most recent recap files, oldest-first (so they read in chronological order)."""
+        recaps = sorted(self.recaps.glob("*.md"))
+        return recaps[-n:] if recaps else []

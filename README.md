@@ -50,9 +50,24 @@ defaults to `grok-4-1-fast`.) See `.env.example`.
 4. **ffmpeg** is recommended on PATH (`winget install Gyan.FFmpeg`) — needed for audio
    playback in a later phase; voice *receive* decodes Opus via the bundled libopus.
 
-This is **Phase 1** (the core listening loop). The roadmap — cross-session memory/recaps,
-a pluggable knowledge pack (your rulebook/lore folder), game-state tracking, slash
-commands, and media generation — is in the plan file.
+### Test it without Discord
+
+The brain + proactive engine run offline against a scripted table conversation — only
+`XAI_API_KEY` needed, no bot/Deepgram:
+
+```powershell
+python -m dm_companion.dryrun              # see what it would post, and tune the playbook
+python -m dm_companion.recap [campaign]    # summarize the latest session log into a recap
+```
+
+### Status
+
+**Phases 1–2 are in.** Phase 1 = the core listening loop. Phase 2 = cross-session memory:
+at session end it writes a structured recap to `campaigns/<name>/recaps/`, and the next
+session loads the most recent recap as *"previously in this campaign…"* context (kept in the
+cached prefix, so it's effectively free). The rest of the roadmap — a pluggable knowledge
+pack (your rulebook/lore folder), game-state tracking, slash commands, and media generation —
+is in the plan file.
 
 ---
 

@@ -23,6 +23,7 @@ try:
 except Exception:
     pass
 
+from . import sessions
 from .brain import Grok
 from .campaign import Campaign
 from .config import REPO_ROOT  # importing this loads .env
@@ -62,14 +63,18 @@ async def main() -> None:
     async def post(text: str) -> None:
         print(f"\n  >>> [#dm-assist]  {text}\n")
 
+    # Cross-session memory (Phase 2): if a prior recap exists, carry it into context.
+    memory = sessions.load_memory(campaign, n=1)
+
     # Tighter timings than production so the whole scene plays in ~30s.
     engine = ProactiveEngine(
-        grok, build_system_prompt(), transcript, post,
+        grok, build_system_prompt(memory), transcript, post,
         debounce_secs=1.0, min_interval_secs=3.0,
     )
     engine.start()
 
-    print(f"=== dry run — brain={model} (no Discord) ===\n")
+    print(f"=== dry run — brain={model} (no Discord) | "
+          f"memory: {'prior recap loaded' if memory else 'none yet'} ===\n")
     for speaker, text, gap in SCRIPT:
         utt = Utterance.now(speaker, text)
         transcript.add(utt)

@@ -8,6 +8,7 @@ import discord
 from discord.ext import voice_recv
 from loguru import logger
 
+from . import sessions
 from .brain import Grok
 from .campaign import Campaign
 from .config import Config, load_config
@@ -45,8 +46,13 @@ class CompanionBot(discord.Client):
 
         loop = asyncio.get_running_loop()
         self._stt = STTManager(self._cfg.deepgram_api_key, loop, self._on_final_utterance)
+
+        # Cross-session memory: carry the most recent recap into this session's context.
+        memory = sessions.load_memory(self._campaign, n=1)
+        if memory:
+            logger.info("Loaded prior-session recap into context.")
         self._proactive = ProactiveEngine(
-            self._grok, build_system_prompt(), self._transcript, self._post_to_dm
+            self._grok, build_system_prompt(memory), self._transcript, self._post_to_dm
         )
         self._proactive.start()
 
@@ -89,6 +95,16 @@ class CompanionBot(discord.Client):
             await self._proactive.stop()
         if self._stt:
             await self._stt.close_all()
+
+        # Session end: summarize this session into a recap for next time.
+        try:
+            path = await sessions.make_recap(self._grok, self._campaign, self._session_log.path)
+            if path:
+                logger.info(f"Saved session recap -> {path}")
+                await self._post_to_dm("Session recap saved for next time.")
+        except Exception as e:
+            logger.warning(f"recap generation failed: {e}")
+
         if self._vc:
             await self._vc.disconnect()
         logger.info(f"Shutting down. Grok usage: {self._grok.usage.summary()}")

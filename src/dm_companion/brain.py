@@ -35,19 +35,24 @@ class Grok:
         self._model = model
         self.usage = Usage()
 
-    async def suggest(self, system_prompt: str, transcript: str) -> str:
-        """Return one short suggestion, or "" to stay silent."""
+    async def complete(
+        self, system: str, user: str, *, max_tokens: int, temperature: float = 0.3
+    ) -> str:
         resp = await self._client.chat.completions.create(
             model=self._model,
             messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": transcript},
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
             ],
-            max_tokens=120,
-            temperature=0.3,
+            max_tokens=max_tokens,
+            temperature=temperature,
         )
         self._track(resp)
         return (resp.choices[0].message.content or "").strip()
+
+    async def suggest(self, system_prompt: str, transcript: str) -> str:
+        """Return one short suggestion, or "" to stay silent."""
+        return await self.complete(system_prompt, transcript, max_tokens=120, temperature=0.3)
 
     def _track(self, resp) -> None:
         self.usage.calls += 1

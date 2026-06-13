@@ -32,7 +32,13 @@ SYSTEM_PROMPT = (
 )
 
 
-def build_system_prompt() -> str:
-    """Phase 1: just the playbook. Later phases append recap/knowledge/state context
-    after this stable prefix (so the cache stays warm)."""
+def build_system_prompt(memory: str = "") -> str:
+    """The playbook, optionally followed by cross-session memory (recaps).
+
+    `memory` is stable for a whole session, so it stays part of the cached prefix —
+    the cache warms after the first call and the recap context is effectively free.
+    Later phases append knowledge/state context after this in the same way.
+    """
+    if memory:
+        return f"{SYSTEM_PROMPT}\n\n---\n\n{memory}"
     return SYSTEM_PROMPT
