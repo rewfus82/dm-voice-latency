@@ -21,6 +21,7 @@ except Exception:
 from .brain import Grok
 from .campaign import Campaign
 from .config import REPO_ROOT  # importing this loads .env
+from .knowledge.store import KnowledgeStore
 from .planner import Planner
 
 
@@ -34,6 +35,9 @@ async def main() -> None:
     campaign.ensure_dirs()
     grok = Grok(api_key, os.getenv("GROK_TEXT_MODEL", "grok-4-1-fast"))
 
+    store = KnowledgeStore(campaign.index)
+    store = store if (store.load() and len(store) > 0) else None
+
     async def approve(preview_text: str) -> bool:
         print("\n--- proposed change " + "-" * 40)
         print(preview_text)
@@ -41,8 +45,9 @@ async def main() -> None:
         ans = await asyncio.to_thread(input, "Apply this change? [y/N] ")
         return ans.strip().lower() in ("y", "yes")
 
-    planner = Planner(grok, campaign, approve)
-    print(f"=== plan mode — campaign '{name}' (Grok). 'exit' to quit. ===")
+    planner = Planner(grok, campaign, approve, store=store)
+    kb = f"{len(store)} chunks" if store else "none (run knowledge.ingest)"
+    print(f"=== plan mode — campaign '{name}' (Grok) | knowledge: {kb}. 'exit' to quit. ===")
     print("Discuss the campaign; I'll propose adds/edits/deletes for your approval,")
     print("and tell you when something seems off, unbalanced, or contradictory.\n")
 

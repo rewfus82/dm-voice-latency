@@ -45,20 +45,40 @@ def _load_docs(campaign: Campaign) -> str:
 
 
 class Planner:
-    def __init__(self, grok: Grok, campaign: Campaign, approve: Approve) -> None:
+    def __init__(self, grok: Grok, campaign: Campaign, approve: Approve,
+                 store=None, retrieve_k: int = 5) -> None:
         self._grok = grok
         self._campaign = campaign
         self._approve = approve
+        self._store = store        # KnowledgeStore: reference docx/pdf (read-only) while editing
+        self._retrieve_k = retrieve_k
         self._dirty = False
         self._messages: list = [
             {
                 "role": "system",
-                "content": PLANNER_SYSTEM + "\n\nCURRENT CAMPAIGN DOCS:\n" + _load_docs(campaign),
+                "content": PLANNER_SYSTEM + "\n\nWRITABLE CAMPAIGN DOCS:\n" + _load_docs(campaign),
             }
         ]
 
+    def _reference(self, query: str) -> str:
+        if self._store is None:
+            return ""
+        try:
+            chunks = self._store.retrieve(query, self._retrieve_k)
+        except Exception as e:
+            logger.warning(f"planner retrieve failed: {e}")
+            return ""
+        return "\n\n".join(f"[{c.source}] {c.text}" for c in chunks)
+
     async def handle(self, user_text: str, *, max_iters: int = 6) -> str:
-        self._messages.append({"role": "user", "content": user_text})
+        ref = self._reference(user_text)
+        content = (
+            f"Relevant excerpts from the campaign's books/notes (read-only references — "
+            f"PDFs/Word docs you can cite but not edit):\n{ref}\n\n---\n\n{user_text}"
+            if ref
+            else user_text
+        )
+        self._messages.append({"role": "user", "content": content})
         for _ in range(max_iters):
             msg = await self._grok.chat(self._messages, tools=[editor.EDIT_TOOL])
             self._messages.append(msg.model_dump(exclude_none=True))
