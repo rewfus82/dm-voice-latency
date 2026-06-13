@@ -63,11 +63,22 @@ python -m dm_companion.recap [campaign]               # summarize the latest ses
 
 ### Knowledge pack (ground it in YOUR books/lore)
 
-Drop your materials — `.md` / `.txt` / `.pdf` — into `campaigns/<name>/assets/`, then
-`python -m dm_companion.knowledge.ingest <name>`. The bot retrieves the most relevant chunks
-each turn and **prefers your material over the model's defaults, citing the source**. It's
-ruleset-agnostic: swap the folder for any system (5e, homebrew, a different game) — no code
-changes. (Image/audio ingestion is a later sub-phase; text + PDF work now.)
+Drop your materials — `.md` / `.txt` / `.pdf` / `.docx` — into `campaigns/<name>/assets/`
+(subfolders fine), then `python -m dm_companion.knowledge.ingest <name>`. The bot retrieves
+the most relevant chunks each turn and **prefers your material over the model's defaults,
+citing the source**. It's ruleset-agnostic: swap the folder for any system — no code changes.
+(Image/audio ingestion is a later sub-phase.)
+
+### Plan mode — edit the campaign *with* the assistant
+
+```powershell
+python -m dm_companion.plan [campaign]
+```
+
+Discuss your rules/lore/NPCs; when you agree on a change the assistant proposes a diff and
+writes it (to `.md`/`.txt` in `assets/`) **only on your approval**, then re-indexes. It's a
+candid design partner — it'll tell you when a rule is unclear, contradictory, or unbalanced
+and suggest a fix, not just comply.
 
 ### Status
 

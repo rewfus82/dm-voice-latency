@@ -17,6 +17,7 @@ from .store import Chunk, KnowledgeStore
 
 TEXT_EXT = {".md", ".markdown", ".txt"}
 PDF_EXT = {".pdf"}
+DOCX_EXT = {".docx"}
 LATER_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".m4a", ".ogg"}
 
 
@@ -51,11 +52,24 @@ def _read_pdf(path) -> str:
         return "\n\n".join(page.get_text() for page in doc)
 
 
+def _read_docx(path) -> str:
+    import docx  # python-docx
+
+    doc = docx.Document(path)
+    parts = [p.text for p in doc.paragraphs if p.text.strip()]
+    for table in doc.tables:  # capture table content too (stat blocks, templates)
+        for row in table.rows:
+            cells = [c.text.strip() for c in row.cells if c.text.strip()]
+            if cells:
+                parts.append(" | ".join(cells))
+    return "\n\n".join(parts)
+
+
 def ingest(campaign: Campaign) -> int:
     chunks: list[Chunk] = []
     for f in sorted(campaign.assets.rglob("*")):
-        if not f.is_file():
-            continue
+        if not f.is_file() or f.name.startswith("~$"):
+            continue  # skip dirs and Word/Office lock files (~$...)
         rel = str(f.relative_to(campaign.assets))
         ext = f.suffix.lower()
         try:
@@ -63,6 +77,8 @@ def ingest(campaign: Campaign) -> int:
                 chunks += _chunk_text(f.read_text(encoding="utf-8", errors="ignore"), rel)
             elif ext in PDF_EXT:
                 chunks += _chunk_text(_read_pdf(f), rel)
+            elif ext in DOCX_EXT:
+                chunks += _chunk_text(_read_docx(f), rel)
             elif ext in LATER_EXT:
                 print(f"  skip {rel} ({ext}) — image/audio ingestion is a later sub-phase")
             else:
