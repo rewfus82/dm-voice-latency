@@ -13,12 +13,20 @@ from __future__ import annotations
 import asyncio
 import difflib
 import time
+from collections import deque
 from typing import Awaitable, Callable
 
 from loguru import logger
 
 from .brain import Grok
 from .transcript import RollingTranscript
+
+# Models often "speak" their silence instead of returning empty — treat these as silence.
+_SILENT_MARKERS = frozenset({
+    "", "no text", "no text at all", "empty", "nothing", "none", "n/a", "na",
+    "no comment", "no note", "no notes", "no suggestion", "no suggestions",
+    "silence", "pass", "skip", "no help needed", "nothing to add", "no input",
+})
 
 
 class ProactiveEngine:
@@ -44,6 +52,7 @@ class ProactiveEngine:
         self._wake = asyncio.Event()
         self._last_eval = 0.0
         self._last_line = ""
+        self._recent: deque[str] = deque(maxlen=4)  # notes already given (anti-repeat)
         self._running = False
         self._task: asyncio.Task | None = None
 
@@ -81,18 +90,35 @@ class ProactiveEngine:
             return
         self._last_eval = now
         try:
-            line = await self._grok.suggest(self._system, self._transcript.render())
+            line = await self._grok.suggest(self._system, self._build_user_content())
         except Exception as e:
             logger.warning(f"proactive: Grok call failed: {e}")
             return
-        if not line or self._is_duplicate(line):
+        if self._looks_silent(line) or self._is_duplicate(line):
             return
         self._last_line = line
+        self._recent.append(line)
         try:
             await self._post(line)
             logger.debug(f"proactive: posted | grok usage [{self._grok.usage.summary()}]")
         except Exception as e:
             logger.warning(f"proactive: post failed: {e}")
+
+    def _build_user_content(self) -> str:
+        # Keep the system prompt (the cached prefix) stable; put volatile context in
+        # the user turn: the notes already given (so it won't repeat) + the transcript.
+        parts = []
+        if self._recent:
+            already = "\n".join(f"- {r}" for r in self._recent)
+            parts.append(
+                "Notes you have ALREADY given recently — do NOT repeat or rephrase these:\n"
+                f"{already}"
+            )
+        parts.append("Conversation so far (most recent last):\n" + self._transcript.render())
+        return "\n\n".join(parts)
+
+    def _looks_silent(self, line: str) -> bool:
+        return line.strip().lower().strip("().!*\"' ") in _SILENT_MARKERS
 
     def _is_duplicate(self, line: str) -> bool:
         if not self._last_line:
