@@ -54,6 +54,20 @@ class Grok:
         """Return one short suggestion, or "" to stay silent."""
         return await self.complete(system_prompt, transcript, max_tokens=120, temperature=0.3)
 
+    async def chat(self, messages: list, *, tools: list | None = None, max_tokens: int = 1024,
+                   temperature: float = 0.4):
+        """Tool-calling chat turn. Returns the raw assistant message (has .content and
+        .tool_calls). The caller manages history and executes any tool calls."""
+        kwargs: dict = dict(
+            model=self._model, messages=messages, max_tokens=max_tokens, temperature=temperature
+        )
+        if tools:
+            kwargs["tools"] = tools
+            kwargs["tool_choice"] = "auto"
+        resp = await self._client.chat.completions.create(**kwargs)
+        self._track(resp)
+        return resp.choices[0].message
+
     def _track(self, resp) -> None:
         self.usage.calls += 1
         u = getattr(resp, "usage", None)

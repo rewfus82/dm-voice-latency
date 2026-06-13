@@ -1,0 +1,67 @@
+"""Plan mode REPL — discuss and edit a campaign with the assistant, offline.
+
+    python -m dm_companion.plan [campaign]
+
+Talk through your rules/lore/NPCs; the assistant proposes adds/edits/deletes (you approve
+each previewed change) and re-indexes when you exit. Needs only XAI_API_KEY. This is the
+offline surface; the same editor powers on-command edits in Discord later.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
+
+from .brain import Grok
+from .campaign import Campaign
+from .config import REPO_ROOT  # importing this loads .env
+from .planner import Planner
+
+
+async def main() -> None:
+    api_key = os.getenv("XAI_API_KEY")
+    if not api_key:
+        raise SystemExit(f"XAI_API_KEY is not set in {REPO_ROOT / '.env'}.")
+    name = sys.argv[1] if len(sys.argv) > 1 else os.getenv("CAMPAIGN", "default")
+
+    campaign = Campaign(REPO_ROOT / "campaigns", name)
+    campaign.ensure_dirs()
+    grok = Grok(api_key, os.getenv("GROK_TEXT_MODEL", "grok-4-1-fast"))
+
+    async def approve(preview_text: str) -> bool:
+        print("\n--- proposed change " + "-" * 40)
+        print(preview_text)
+        print("-" * 60)
+        ans = await asyncio.to_thread(input, "Apply this change? [y/N] ")
+        return ans.strip().lower() in ("y", "yes")
+
+    planner = Planner(grok, campaign, approve)
+    print(f"=== plan mode — campaign '{name}' (Grok). 'exit' to quit. ===")
+    print("Discuss the campaign; I'll propose adds/edits/deletes for your approval,")
+    print("and tell you when something seems off, unbalanced, or contradictory.\n")
+
+    while True:
+        try:
+            user = await asyncio.to_thread(input, "you> ")
+        except (EOFError, KeyboardInterrupt):
+            break
+        if user.strip().lower() in ("exit", "quit", ":q"):
+            break
+        if not user.strip():
+            continue
+        reply = await planner.handle(user)
+        if reply:
+            print(f"\nassistant> {reply}\n")
+
+    await planner.finish()
+    print(f"\n(plan session ended; index rebuilt if changed. grok usage: {grok.usage.summary()})")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

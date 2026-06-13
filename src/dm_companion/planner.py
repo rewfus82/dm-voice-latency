@@ -1,0 +1,108 @@
+"""Plan mode — a collaborative campaign-design conversation with approval-gated edits.
+
+The DM and the assistant discuss the campaign; when a change is agreed, the assistant calls
+the propose_edit tool, the DM approves the previewed diff, and it's written + re-indexed. The
+assistant is a candid design partner: it flags rules that are unclear, contradictory, or
+imbalanced rather than just complying.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Awaitable, Callable
+
+from loguru import logger
+
+from . import editor
+from .brain import Grok
+from .campaign import Campaign
+from .knowledge import ingest as knowledge_ingest
+
+PLANNER_SYSTEM = (
+    "You are a collaborative campaign designer and editor working WITH the Dungeon Master to "
+    "build and refine their tabletop RPG campaign — its rules, lore, NPCs, locations, and house "
+    "rules. Discuss ideas, answer questions, and when a concrete change is agreed, use the "
+    "propose_edit tool to make it (every edit is shown to the DM and applied only if they "
+    "approve).\n\n"
+    "Be a candid design partner, not a yes-man. When a rule is unclear, contradicts existing "
+    "material, is unbalanced, or simply doesn't make sense, SAY SO plainly, explain why, and offer "
+    "a concrete fix — even if the DM didn't ask. Keep the campaign internally consistent.\n\n"
+    "Writable docs are markdown/txt in the assets folder; PDFs are read-only references you may cite "
+    "but not edit. Be concise and concrete. Don't claim an edit is done until the tool result "
+    "confirms it was applied; if the DM declines, drop it unless they revisit it."
+)
+
+# approve(preview_text) -> True to apply, False to skip.
+Approve = Callable[[str], Awaitable[bool]]
+
+
+def _load_docs(campaign: Campaign) -> str:
+    parts = []
+    for f in sorted(campaign.assets.glob("*")):
+        if f.suffix.lower() in editor.ALLOWED_EXT:
+            parts.append(f"=== {f.name} ===\n{f.read_text(encoding='utf-8', errors='ignore')}")
+    return "\n\n".join(parts) if parts else "(no writable campaign docs yet)"
+
+
+class Planner:
+    def __init__(self, grok: Grok, campaign: Campaign, approve: Approve) -> None:
+        self._grok = grok
+        self._campaign = campaign
+        self._approve = approve
+        self._dirty = False
+        self._messages: list = [
+            {
+                "role": "system",
+                "content": PLANNER_SYSTEM + "\n\nCURRENT CAMPAIGN DOCS:\n" + _load_docs(campaign),
+            }
+        ]
+
+    async def handle(self, user_text: str, *, max_iters: int = 6) -> str:
+        self._messages.append({"role": "user", "content": user_text})
+        for _ in range(max_iters):
+            msg = await self._grok.chat(self._messages, tools=[editor.EDIT_TOOL])
+            self._messages.append(msg.model_dump(exclude_none=True))
+            if not msg.tool_calls:
+                return msg.content or ""
+            for tc in msg.tool_calls:
+                result = await self._run_tool(tc)
+                self._messages.append(
+                    {"role": "tool", "tool_call_id": tc.id, "content": result}
+                )
+        return "(stopped after several tool steps — let's continue.)"
+
+    async def _run_tool(self, tc) -> str:
+        if tc.function.name != "propose_edit":
+            return f"unknown tool {tc.function.name}"
+        try:
+            args = json.loads(tc.function.arguments)
+        except ValueError:
+            return "invalid tool arguments"
+        edit = editor.Edit(
+            action=args.get("action", ""),
+            filename=args.get("filename", ""),
+            content=args.get("content", ""),
+            find=args.get("find", ""),
+            reason=args.get("reason", ""),
+        )
+        try:
+            prev = editor.preview(self._campaign, edit)
+        except Exception as e:
+            return f"could not prepare edit: {e}"
+        if not await self._approve(prev):
+            return "The DM declined this change."
+        try:
+            path = editor.apply(self._campaign, edit)
+        except Exception as e:
+            return f"apply failed: {e}"
+        self._dirty = True
+        return f"Applied to {path.name}."
+
+    async def finish(self) -> None:
+        """Rebuild the knowledge index if anything changed, so play mode sees the edits."""
+        if self._dirty:
+            try:
+                knowledge_ingest.ingest(self._campaign)
+            except Exception as e:
+                logger.warning(f"re-index after edits failed: {e}")
+            self._dirty = False
