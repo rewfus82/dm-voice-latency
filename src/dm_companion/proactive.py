@@ -40,6 +40,8 @@ class ProactiveEngine:
         debounce_secs: float = 4.0,
         min_interval_secs: float = 15.0,
         dedupe_ratio: float = 0.82,
+        store=None,            # optional KnowledgeStore for grounding (Phase 3)
+        retrieve_k: int = 4,
     ) -> None:
         self._grok = grok
         self._system = system_prompt
@@ -48,6 +50,8 @@ class ProactiveEngine:
         self._debounce = debounce_secs
         self._min_interval = min_interval_secs
         self._dedupe = dedupe_ratio
+        self._store = store
+        self._retrieve_k = retrieve_k
 
         self._wake = asyncio.Event()
         self._last_eval = 0.0
@@ -106,8 +110,14 @@ class ProactiveEngine:
 
     def _build_user_content(self) -> str:
         # Keep the system prompt (the cached prefix) stable; put volatile context in
-        # the user turn: the notes already given (so it won't repeat) + the transcript.
+        # the user turn: grounded material + notes already given + the transcript.
         parts = []
+        grounded = self._retrieve_grounding()
+        if grounded:
+            parts.append(
+                "Relevant material from THIS campaign's books/notes (prefer this over general "
+                "knowledge; cite the source in [brackets] when you use it):\n" + grounded
+            )
         if self._recent:
             already = "\n".join(f"- {r}" for r in self._recent)
             parts.append(
@@ -116,6 +126,17 @@ class ProactiveEngine:
             )
         parts.append("Conversation so far (most recent last):\n" + self._transcript.render())
         return "\n\n".join(parts)
+
+    def _retrieve_grounding(self) -> str:
+        if self._store is None:
+            return ""
+        try:
+            query = self._transcript.render()[-1500:]
+            chunks = self._store.retrieve(query, self._retrieve_k)
+        except Exception as e:
+            logger.warning(f"knowledge retrieve failed: {e}")
+            return ""
+        return "\n\n".join(f"[{c.source}] {c.text}" for c in chunks)
 
     def _looks_silent(self, line: str) -> bool:
         return line.strip().lower().strip("().!*\"' ") in _SILENT_MARKERS

@@ -14,3 +14,7 @@ PyNaCl>=1.5
 openai>=1.74            # Grok text via OpenAI-compatible api.x.ai (already installed)
 deepgram-sdk>=4          # per-speaker streaming STT (already installed)
 python-dotenv>=1.0
+
+# Knowledge pack (Phase 3): local embeddings + PDF text, no paid embedding API.
+fastembed>=0.3          # local BAAI/bge-small embeddings (downloads ~130MB model once)
+pymupdf>=1.24           # PDF text extraction

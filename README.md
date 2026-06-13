@@ -56,18 +56,25 @@ The brain + proactive engine run offline against a scripted table conversation �
 `XAI_API_KEY` needed, no bot/Deepgram:
 
 ```powershell
-python -m dm_companion.dryrun              # see what it would post, and tune the playbook
-python -m dm_companion.recap [campaign]    # summarize the latest session log into a recap
+python -m dm_companion.knowledge.ingest [campaign]   # index assets/ into a knowledge pack
+python -m dm_companion.dryrun                         # see what it would post; tune the playbook
+python -m dm_companion.recap [campaign]               # summarize the latest session into a recap
 ```
+
+### Knowledge pack (ground it in YOUR books/lore)
+
+Drop your materials — `.md` / `.txt` / `.pdf` — into `campaigns/<name>/assets/`, then
+`python -m dm_companion.knowledge.ingest <name>`. The bot retrieves the most relevant chunks
+each turn and **prefers your material over the model's defaults, citing the source**. It's
+ruleset-agnostic: swap the folder for any system (5e, homebrew, a different game) — no code
+changes. (Image/audio ingestion is a later sub-phase; text + PDF work now.)
 
 ### Status
 
-**Phases 1–2 are in.** Phase 1 = the core listening loop. Phase 2 = cross-session memory:
-at session end it writes a structured recap to `campaigns/<name>/recaps/`, and the next
-session loads the most recent recap as *"previously in this campaign…"* context (kept in the
-cached prefix, so it's effectively free). The rest of the roadmap — a pluggable knowledge
-pack (your rulebook/lore folder), game-state tracking, slash commands, and media generation —
-is in the plan file.
+**Phases 1–3 are in.** Phase 1 = the core listening loop. Phase 2 = cross-session memory
+(structured recaps written at session end, loaded as *"previously in this campaign…"* next
+time, in the cached prefix). Phase 3 = the pluggable knowledge pack above. The rest of the
+roadmap — game-state tracking, slash commands, and media generation — is in the plan file.
 
 ---
 

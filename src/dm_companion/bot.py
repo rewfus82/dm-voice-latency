@@ -12,6 +12,7 @@ from . import sessions
 from .brain import Grok
 from .campaign import Campaign
 from .config import Config, load_config
+from .knowledge.store import KnowledgeStore
 from .playbook import build_system_prompt
 from .proactive import ProactiveEngine
 from .stt import STTManager
@@ -51,8 +52,17 @@ class CompanionBot(discord.Client):
         memory = sessions.load_memory(self._campaign, n=1)
         if memory:
             logger.info("Loaded prior-session recap into context.")
+
+        # Knowledge pack (Phase 3): ground suggestions in the campaign's books/notes.
+        store = KnowledgeStore(self._campaign.index)
+        if store.load() and len(store) > 0:
+            logger.info(f"Knowledge pack: {len(store)} chunks loaded.")
+        else:
+            store = None
+
         self._proactive = ProactiveEngine(
-            self._grok, build_system_prompt(memory), self._transcript, self._post_to_dm
+            self._grok, build_system_prompt(memory), self._transcript, self._post_to_dm,
+            store=store,
         )
         self._proactive.start()
 

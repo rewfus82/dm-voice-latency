@@ -27,6 +27,7 @@ from . import sessions
 from .brain import Grok
 from .campaign import Campaign
 from .config import REPO_ROOT  # importing this loads .env
+from .knowledge.store import KnowledgeStore
 from .playbook import build_system_prompt
 from .proactive import ProactiveEngine
 from .transcript import RollingTranscript, SessionLog, Utterance
@@ -66,15 +67,20 @@ async def main() -> None:
     # Cross-session memory (Phase 2): if a prior recap exists, carry it into context.
     memory = sessions.load_memory(campaign, n=1)
 
+    # Knowledge pack (Phase 3): ground in campaigns/dryrun/assets/ if ingested.
+    store = KnowledgeStore(campaign.index)
+    store = store if (store.load() and len(store) > 0) else None
+
     # Tighter timings than production so the whole scene plays in ~30s.
     engine = ProactiveEngine(
         grok, build_system_prompt(memory), transcript, post,
-        debounce_secs=1.0, min_interval_secs=3.0,
+        debounce_secs=1.0, min_interval_secs=3.0, store=store,
     )
     engine.start()
 
     print(f"=== dry run — brain={model} (no Discord) | "
-          f"memory: {'prior recap loaded' if memory else 'none yet'} ===\n")
+          f"memory: {'prior recap' if memory else 'none'} | "
+          f"knowledge: {len(store) if store else 0} chunks ===\n")
     for speaker, text, gap in SCRIPT:
         utt = Utterance.now(speaker, text)
         transcript.add(utt)
