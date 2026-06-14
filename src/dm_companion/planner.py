@@ -82,8 +82,11 @@ class Planner:
                 self._system,
                 self._messages,
                 tools=[editor.LIST_FILES_TOOL, editor.READ_FILE_TOOL, editor.EDIT_TOOL_ANTHROPIC],
+                max_tokens=16000,  # room for full documents written into propose_edit.content
             )
             self._messages.append({"role": "assistant", "content": msg.content})
+            if msg.stop_reason == "max_tokens":
+                logger.warning("planner turn hit max_tokens — a long edit may be truncated")
             tool_uses = [b for b in msg.content if b.type == "tool_use"]
             text = "".join(b.text for b in msg.content if b.type == "text").strip()
             if not tool_uses:
@@ -118,6 +121,17 @@ class Planner:
             find=args.get("find", ""),
             reason=args.get("reason", ""),
         )
+        # An empty content on create/append, or a full rewrite (replace with no `find`), is the
+        # truncation bug — don't write an empty file; tell the model to resend. (replace WITH a
+        # `find` and empty content is a legitimate "delete this snippet".)
+        rewrite = edit.action == "replace" and not edit.find.strip()
+        if edit.action in ("create", "append") or rewrite:
+            if not edit.content.strip():
+                return (
+                    "ERROR: no content was received for this edit (it may have been cut off "
+                    "mid-message). Nothing was written. Re-send propose_edit with the full "
+                    "'content' included — keep it focused if the document is very long."
+                )
         try:
             prev = editor.preview(self._campaign, edit)
         except Exception as e:
