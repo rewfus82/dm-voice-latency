@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .brain import Grok
 from .campaign import Campaign
 from .transcript import Utterance
 
@@ -53,19 +52,18 @@ def render_session(utterances: list[Utterance]) -> str:
     return "\n".join(f"{u.speaker}: {u.text}" for u in utterances)
 
 
-async def generate_recap(grok: Grok, session_log: Path) -> str | None:
-    """Summarize a session log into a recap. Returns None if the session is too short."""
+async def generate_recap(brain, session_log: Path) -> str | None:
+    """Summarize a session log into a recap. `brain` is any client with an async
+    complete(system, user, max_tokens) (Claude for recaps). None if too short."""
     utterances = read_session(session_log)
     if len(utterances) < MIN_UTTERANCES_FOR_RECAP:
         return None
-    return await grok.complete(
-        RECAP_SYSTEM, render_session(utterances), max_tokens=900, temperature=0.2
-    )
+    return await brain.complete(RECAP_SYSTEM, render_session(utterances), max_tokens=900)
 
 
-async def make_recap(grok: Grok, campaign: Campaign, session_log: Path) -> Path | None:
+async def make_recap(brain, campaign: Campaign, session_log: Path) -> Path | None:
     """Generate and save a recap for a session log. Returns the recap path, or None."""
-    text = await generate_recap(grok, session_log)
+    text = await generate_recap(brain, session_log)
     if not text:
         return None
     path = campaign.recap_path_for(session_log)

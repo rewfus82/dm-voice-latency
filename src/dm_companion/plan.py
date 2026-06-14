@@ -18,22 +18,23 @@ try:
 except Exception:
     pass
 
-from .brain import Grok
 from .campaign import Campaign
+from .claude import Claude
 from .config import REPO_ROOT  # importing this loads .env
 from .knowledge.store import KnowledgeStore
 from .planner import Planner
 
 
 async def main() -> None:
-    api_key = os.getenv("XAI_API_KEY")
+    api_key = os.getenv("ANTHROPIC_API_KEY")
     if not api_key:
-        raise SystemExit(f"XAI_API_KEY is not set in {REPO_ROOT / '.env'}.")
+        raise SystemExit(f"ANTHROPIC_API_KEY is not set in {REPO_ROOT / '.env'}.")
     name = sys.argv[1] if len(sys.argv) > 1 else os.getenv("CAMPAIGN", "default")
+    model = os.getenv("PLAN_MODEL", "claude-sonnet-4-6")
 
     campaign = Campaign(REPO_ROOT / "campaigns", name)
     campaign.ensure_dirs()
-    grok = Grok(api_key, os.getenv("GROK_TEXT_MODEL", "grok-4-1-fast"))
+    claude = Claude(api_key, model)
 
     store = KnowledgeStore(campaign.index)
     store = store if (store.load() and len(store) > 0) else None
@@ -45,9 +46,9 @@ async def main() -> None:
         ans = await asyncio.to_thread(input, "Apply this change? [y/N] ")
         return ans.strip().lower() in ("y", "yes")
 
-    planner = Planner(grok, campaign, approve, store=store)
+    planner = Planner(claude, campaign, approve, store=store)
     kb = f"{len(store)} chunks" if store else "none (run knowledge.ingest)"
-    print(f"=== plan mode — campaign '{name}' (Grok) | knowledge: {kb}. 'exit' to quit. ===")
+    print(f"=== plan mode — campaign '{name}' ({model}) | knowledge: {kb}. 'exit' to quit. ===")
     print("Discuss the campaign; I'll propose adds/edits/deletes for your approval,")
     print("and tell you when something seems off, unbalanced, or contradictory.\n")
 
@@ -65,7 +66,7 @@ async def main() -> None:
             print(f"\nassistant> {reply}\n")
 
     await planner.finish()
-    print(f"\n(plan session ended; index rebuilt if changed. grok usage: {grok.usage.summary()})")
+    print(f"\n(plan session ended; index rebuilt if changed. usage: {claude.usage.summary()})")
 
 
 if __name__ == "__main__":

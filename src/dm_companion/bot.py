@@ -11,6 +11,7 @@ from loguru import logger
 from . import sessions
 from .brain import Grok
 from .campaign import Campaign
+from .claude import Claude
 from .config import Config, load_config
 from .knowledge.store import KnowledgeStore
 from .playbook import build_system_prompt
@@ -31,7 +32,8 @@ class CompanionBot(discord.Client):
         self._campaign.ensure_dirs()
         self._transcript = RollingTranscript()
         self._session_log = SessionLog(self._campaign.new_session_log_path())
-        self._grok = Grok(cfg.xai_api_key, cfg.grok_text_model)
+        self._grok = Grok(cfg.xai_api_key, cfg.grok_text_model)   # fast, at the table
+        self._claude = Claude(cfg.anthropic_api_key, cfg.recap_model)  # recaps (reasoning)
         self._stt: STTManager | None = None
         self._proactive: ProactiveEngine | None = None
         self._vc: voice_recv.VoiceRecvClient | None = None
@@ -108,7 +110,7 @@ class CompanionBot(discord.Client):
 
         # Session end: summarize this session into a recap for next time.
         try:
-            path = await sessions.make_recap(self._grok, self._campaign, self._session_log.path)
+            path = await sessions.make_recap(self._claude, self._campaign, self._session_log.path)
             if path:
                 logger.info(f"Saved session recap -> {path}")
                 await self._post_to_dm("Session recap saved for next time.")
@@ -117,7 +119,10 @@ class CompanionBot(discord.Client):
 
         if self._vc:
             await self._vc.disconnect()
-        logger.info(f"Shutting down. Grok usage: {self._grok.usage.summary()}")
+        logger.info(
+            f"Shutting down. Grok(table): {self._grok.usage.summary()} | "
+            f"Claude(recap): {self._claude.usage.summary()}"
+        )
         await super().close()
 
 

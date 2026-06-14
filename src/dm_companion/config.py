@@ -35,8 +35,11 @@ class Config:
     dm_assist_channel_id: int   # private text channel only the DM reads
     guild_id: int | None
     xai_api_key: str
+    anthropic_api_key: str
     deepgram_api_key: str
-    grok_text_model: str
+    grok_text_model: str   # Grok: fast at-the-table loop
+    plan_model: str        # Claude: plan mode (design/critique)
+    recap_model: str       # Claude: session recaps
     campaign: str
     campaigns_root: Path
 
@@ -49,8 +52,11 @@ def load_config() -> Config:
         dm_assist_channel_id=_require_int("DM_ASSIST_CHANNEL_ID"),
         guild_id=int(guild) if guild else None,
         xai_api_key=_require("XAI_API_KEY"),
+        anthropic_api_key=_require("ANTHROPIC_API_KEY"),
         deepgram_api_key=_require("DEEPGRAM_API_KEY"),
         grok_text_model=os.getenv("GROK_TEXT_MODEL", "grok-4-1-fast"),
+        plan_model=os.getenv("PLAN_MODEL", "claude-sonnet-4-6"),
+        recap_model=os.getenv("RECAP_MODEL", "claude-haiku-4-5"),
         campaign=os.getenv("CAMPAIGN", "default"),
         campaigns_root=REPO_ROOT / "campaigns",
     )

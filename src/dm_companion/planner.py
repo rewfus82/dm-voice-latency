@@ -8,14 +8,13 @@ imbalanced rather than just complying.
 
 from __future__ import annotations
 
-import json
 from typing import Awaitable, Callable
 
 from loguru import logger
 
 from . import editor
-from .brain import Grok
 from .campaign import Campaign
+from .claude import Claude
 from .knowledge import ingest as knowledge_ingest
 
 PLANNER_SYSTEM = (
@@ -45,20 +44,16 @@ def _load_docs(campaign: Campaign) -> str:
 
 
 class Planner:
-    def __init__(self, grok: Grok, campaign: Campaign, approve: Approve,
+    def __init__(self, claude: Claude, campaign: Campaign, approve: Approve,
                  store=None, retrieve_k: int = 5) -> None:
-        self._grok = grok
+        self._claude = claude
         self._campaign = campaign
         self._approve = approve
         self._store = store        # KnowledgeStore: reference docx/pdf (read-only) while editing
         self._retrieve_k = retrieve_k
         self._dirty = False
-        self._messages: list = [
-            {
-                "role": "system",
-                "content": PLANNER_SYSTEM + "\n\nWRITABLE CAMPAIGN DOCS:\n" + _load_docs(campaign),
-            }
-        ]
+        self._system = PLANNER_SYSTEM + "\n\nWRITABLE CAMPAIGN DOCS:\n" + _load_docs(campaign)
+        self._messages: list = []  # Anthropic messages; system is passed separately
 
     def _reference(self, query: str) -> str:
         if self._store is None:
@@ -80,24 +75,25 @@ class Planner:
         )
         self._messages.append({"role": "user", "content": content})
         for _ in range(max_iters):
-            msg = await self._grok.chat(self._messages, tools=[editor.EDIT_TOOL])
-            self._messages.append(msg.model_dump(exclude_none=True))
-            if not msg.tool_calls:
-                return msg.content or ""
-            for tc in msg.tool_calls:
-                result = await self._run_tool(tc)
-                self._messages.append(
-                    {"role": "tool", "tool_call_id": tc.id, "content": result}
-                )
+            msg = await self._claude.create(
+                self._system, self._messages, tools=[editor.EDIT_TOOL_ANTHROPIC]
+            )
+            self._messages.append({"role": "assistant", "content": msg.content})
+            tool_uses = [b for b in msg.content if b.type == "tool_use"]
+            text = "".join(b.text for b in msg.content if b.type == "text").strip()
+            if not tool_uses:
+                return text
+            results = [
+                {"type": "tool_result", "tool_use_id": tu.id, "content": await self._run_tool(tu)}
+                for tu in tool_uses
+            ]
+            self._messages.append({"role": "user", "content": results})
         return "(stopped after several tool steps — let's continue.)"
 
-    async def _run_tool(self, tc) -> str:
-        if tc.function.name != "propose_edit":
-            return f"unknown tool {tc.function.name}"
-        try:
-            args = json.loads(tc.function.arguments)
-        except ValueError:
-            return "invalid tool arguments"
+    async def _run_tool(self, tu) -> str:
+        if tu.name != "propose_edit":
+            return f"unknown tool {tu.name}"
+        args = tu.input if isinstance(tu.input, dict) else {}
         edit = editor.Edit(
             action=args.get("action", ""),
             filename=args.get("filename", ""),

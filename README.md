@@ -15,8 +15,11 @@ Two things live here:
 
 A bot that sits in the table's voice channel and **proactively** posts short, useful
 notes (rules, stats, lore, reminders, suggestions) to a **private channel only you read** —
-silent by default. The brain is **Grok 4.1 Fast** (cheap, with prompt caching); there is
-**no TTS** (text only).
+silent by default. **No TTS** (text only).
+
+**Two brains:** **Grok** (fast) for the live at-the-table loop where latency rules;
+**Claude** (Sonnet for plan mode, Haiku for recaps) for the thinking work — design, candid
+critique, summaries — where quality matters more than speed.
 
 **Diarization is free.** Discord delivers a *separate audio stream per user*, so "who
 said what" is just their Discord identity — no acoustic diarization.

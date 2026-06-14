@@ -50,6 +50,14 @@ EDIT_TOOL = {
 }
 
 
+# Same tool in Anthropic's schema shape (name/description/input_schema) for Claude.
+EDIT_TOOL_ANTHROPIC = {
+    "name": EDIT_TOOL["function"]["name"],
+    "description": EDIT_TOOL["function"]["description"],
+    "input_schema": EDIT_TOOL["function"]["parameters"],
+}
+
+
 @dataclass
 class Edit:
     action: str
