@@ -35,6 +35,8 @@ PLANNER_SYSTEM = (
 
 # approve(preview_text) -> True to apply, False to skip.
 Approve = Callable[[str], Awaitable[bool]]
+# on_status(label) -> None: a short progress label for a spinner/indicator (optional).
+Status = Callable[[str], None]
 
 
 def _file_listing(campaign: Campaign) -> str:
@@ -44,12 +46,13 @@ def _file_listing(campaign: Campaign) -> str:
 
 class Planner:
     def __init__(self, claude: Claude, campaign: Campaign, approve: Approve,
-                 store=None, retrieve_k: int = 5) -> None:
+                 store=None, retrieve_k: int = 5, on_status: Status | None = None) -> None:
         self._claude = claude
         self._campaign = campaign
         self._approve = approve
         self._store = store        # KnowledgeStore: reference docx/pdf (read-only) while editing
         self._retrieve_k = retrieve_k
+        self._status = on_status or (lambda _label: None)
         self._dirty = False
         self._system = (
             PLANNER_SYSTEM
@@ -78,6 +81,7 @@ class Planner:
         )
         self._messages.append({"role": "user", "content": content})
         for _ in range(max_iters):
+            self._status("thinking")
             msg = await self._claude.create(
                 self._system,
                 self._messages,
@@ -103,15 +107,19 @@ class Planner:
 
         # Read-only tools: auto-execute, no approval.
         if tu.name == "list_files":
+            self._status("listing files")
             files = self._campaign.list_files()
             return "\n".join(files) if files else "(no files in the campaign folder)"
         if tu.name == "read_file":
+            self._status(f"reading {args.get('path', '')}")
             try:
                 return editor.read_file(self._campaign, args.get("path", ""))
             except Exception as e:
                 return f"could not read: {e}"
         if tu.name != "propose_edit":
             return f"unknown tool {tu.name}"
+
+        self._status(f"preparing edit to {args.get('filename', '')}")
 
         # Write tool: approval-gated.
         edit = editor.Edit(
