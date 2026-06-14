@@ -26,21 +26,20 @@ PLANNER_SYSTEM = (
     "Be a candid design partner, not a yes-man. When a rule is unclear, contradicts existing "
     "material, is unbalanced, or simply doesn't make sense, SAY SO plainly, explain why, and offer "
     "a concrete fix — even if the DM didn't ask. Keep the campaign internally consistent.\n\n"
-    "Writable docs are markdown/txt in the assets folder; PDFs are read-only references you may cite "
-    "but not edit. Be concise and concrete. Don't claim an edit is done until the tool result "
-    "confirms it was applied; if the DM declines, drop it unless they revisit it."
+    "You have access to the whole campaign folder: use list_files to see what exists and read_file "
+    "to open any document (PDFs and Word docs are text-extracted). Edits go to markdown/txt files "
+    "anywhere in the campaign (subfolders fine) and require the DM's approval; to change a PDF or "
+    "Word doc, write a markdown override/addendum. Be concise and concrete. Don't claim an edit is "
+    "done until the tool result confirms it; if the DM declines, drop it unless they revisit it."
 )
 
 # approve(preview_text) -> True to apply, False to skip.
 Approve = Callable[[str], Awaitable[bool]]
 
 
-def _load_docs(campaign: Campaign) -> str:
-    parts = []
-    for f in sorted(campaign.assets.glob("*")):
-        if f.suffix.lower() in editor.ALLOWED_EXT:
-            parts.append(f"=== {f.name} ===\n{f.read_text(encoding='utf-8', errors='ignore')}")
-    return "\n\n".join(parts) if parts else "(no writable campaign docs yet)"
+def _file_listing(campaign: Campaign) -> str:
+    files = campaign.list_files()
+    return "\n".join(files) if files else "(no files yet — the folder is empty)"
 
 
 class Planner:
@@ -52,7 +51,11 @@ class Planner:
         self._store = store        # KnowledgeStore: reference docx/pdf (read-only) while editing
         self._retrieve_k = retrieve_k
         self._dirty = False
-        self._system = PLANNER_SYSTEM + "\n\nWRITABLE CAMPAIGN DOCS:\n" + _load_docs(campaign)
+        self._system = (
+            PLANNER_SYSTEM
+            + "\n\nFILES IN THIS CAMPAIGN (open any with read_file):\n"
+            + _file_listing(campaign)
+        )
         self._messages: list = []  # Anthropic messages; system is passed separately
 
     def _reference(self, query: str) -> str:
@@ -76,7 +79,9 @@ class Planner:
         self._messages.append({"role": "user", "content": content})
         for _ in range(max_iters):
             msg = await self._claude.create(
-                self._system, self._messages, tools=[editor.EDIT_TOOL_ANTHROPIC]
+                self._system,
+                self._messages,
+                tools=[editor.LIST_FILES_TOOL, editor.READ_FILE_TOOL, editor.EDIT_TOOL_ANTHROPIC],
             )
             self._messages.append({"role": "assistant", "content": msg.content})
             tool_uses = [b for b in msg.content if b.type == "tool_use"]
@@ -91,9 +96,21 @@ class Planner:
         return "(stopped after several tool steps — let's continue.)"
 
     async def _run_tool(self, tu) -> str:
+        args = tu.input if isinstance(tu.input, dict) else {}
+
+        # Read-only tools: auto-execute, no approval.
+        if tu.name == "list_files":
+            files = self._campaign.list_files()
+            return "\n".join(files) if files else "(no files in the campaign folder)"
+        if tu.name == "read_file":
+            try:
+                return editor.read_file(self._campaign, args.get("path", ""))
+            except Exception as e:
+                return f"could not read: {e}"
         if tu.name != "propose_edit":
             return f"unknown tool {tu.name}"
-        args = tu.input if isinstance(tu.input, dict) else {}
+
+        # Write tool: approval-gated.
         edit = editor.Edit(
             action=args.get("action", ""),
             filename=args.get("filename", ""),

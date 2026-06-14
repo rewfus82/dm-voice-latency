@@ -9,11 +9,35 @@ from __future__ import annotations
 
 import difflib
 from dataclasses import dataclass
-from pathlib import Path
 
 from .campaign import Campaign
+from .extract import READABLE_EXT, extract_text
 
-ALLOWED_EXT = {".md", ".txt"}
+ALLOWED_EXT = {".md", ".txt"}  # writable formats; reads can be any text-extractable type
+
+# Read-only tools (auto-executed, no approval needed).
+LIST_FILES_TOOL = {
+    "name": "list_files",
+    "description": "List the campaign's files (relative paths, subfolders included). "
+    "Use this to see what material exists before reading or editing.",
+    "input_schema": {"type": "object", "properties": {}},
+}
+READ_FILE_TOOL = {
+    "name": "read_file",
+    "description": "Read a campaign file's text (markdown/txt/pdf/docx are extracted). "
+    "Use this to open a specific document before discussing or editing it.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "path": {
+                "type": "string",
+                "description": "Relative path within the campaign folder, e.g. "
+                "\"Player's Handbook.docx\" or \"rules/combat.md\".",
+            }
+        },
+        "required": ["path"],
+    },
+}
 
 # Tool the model calls to propose a change (see planner.py for the approval loop).
 EDIT_TOOL = {
@@ -21,10 +45,11 @@ EDIT_TOOL = {
     "function": {
         "name": "propose_edit",
         "description": (
-            "Propose a change to a campaign document (markdown/txt in the assets folder) — "
-            "adding, altering, or deleting rules, lore, NPCs, locations, etc. The change is "
-            "shown to the DM and only applied if they approve. Do not claim a change is done "
-            "until the tool result confirms it was applied."
+            "Propose a change to a campaign document — adding, altering, or deleting rules, "
+            "lore, NPCs, locations, etc. Writes go to markdown/txt files anywhere in the "
+            "campaign folder (subfolders allowed); to change a PDF or Word doc, write a "
+            "markdown override/addendum instead. The change is shown to the DM and applied "
+            "only if they approve. Do not claim a change is done until the tool result confirms it."
         ),
         "parameters": {
             "type": "object",
@@ -32,7 +57,8 @@ EDIT_TOOL = {
                 "action": {"type": "string", "enum": ["create", "append", "replace", "delete"]},
                 "filename": {
                     "type": "string",
-                    "description": "Target file in assets/, e.g. 'house_rules.md'. md/txt only.",
+                    "description": "Relative path within the campaign folder (subfolders ok), "
+                    "e.g. 'house_rules.md' or 'rules/ammo.md'. Writable as md/txt.",
                 },
                 "content": {
                     "type": "string",
@@ -67,14 +93,26 @@ class Edit:
     reason: str = ""
 
 
-def _safe_path(campaign: Campaign, filename: str) -> Path:
-    name = Path(filename).name  # strip any directory components (no traversal)
-    if not name:
+def _safe_path(campaign: Campaign, filename: str):
+    if not filename.strip():
         raise ValueError("empty filename")
-    path = campaign.assets / name
+    path = campaign.resolve(filename)  # confined to the campaign folder, not .dm_companion
     if path.suffix.lower() not in ALLOWED_EXT:
-        path = path.with_suffix(".md")  # force a writable text format
+        path = path.with_suffix(".md")  # writes go to a text format
     return path
+
+
+def read_file(campaign: Campaign, relpath: str, *, max_chars: int = 8000) -> str:
+    """Read a campaign file's text (md/txt/pdf/docx), truncated for the model."""
+    path = campaign.resolve(relpath)
+    if not path.exists():
+        return f"(no such file: {relpath})"
+    if path.suffix.lower() not in READABLE_EXT:
+        return f"({relpath} is not text-readable — {path.suffix or 'no extension'})"
+    text = extract_text(path).strip()
+    if not text:
+        return "(empty or no extractable text)"
+    return text if len(text) <= max_chars else text[:max_chars] + "\n…(truncated)"
 
 
 def _diff(old: str, new: str) -> str:

@@ -1,10 +1,10 @@
-"""Ingest a campaign's assets/ folder into its knowledge index.
+"""Ingest a campaign's files into its knowledge index.
 
     python -m dm_companion.knowledge.ingest [campaign]
 
-Re-runnable; rebuilds the index from scratch. Phase 3 v1 handles text/markdown and PDF
-(the bulk of rulebooks and notes). Image captioning and audio transcription are a later
-sub-phase — those files are skipped for now with a note.
+Walks the whole campaign folder (subfolders included), extracts text from md/txt/pdf/docx,
+chunks and embeds it. Skips the hidden .dm_companion/ bookkeeping, dotfiles, and ~$ temp files.
+Re-runnable; rebuilds the index. (Image/audio ingestion is a later sub-phase.)
 """
 
 from __future__ import annotations
@@ -13,12 +13,8 @@ import sys
 
 from ..campaign import Campaign
 from ..config import REPO_ROOT
+from ..extract import READABLE_EXT, extract_text
 from .store import Chunk, KnowledgeStore
-
-TEXT_EXT = {".md", ".markdown", ".txt"}
-PDF_EXT = {".pdf"}
-DOCX_EXT = {".docx"}
-LATER_EXT = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".m4a", ".ogg"}
 
 
 def _chunk_text(text: str, source: str, *, max_chars: int = 1000) -> list[Chunk]:
@@ -45,44 +41,18 @@ def _chunk_text(text: str, source: str, *, max_chars: int = 1000) -> list[Chunk]
     return chunks
 
 
-def _read_pdf(path) -> str:
-    import fitz  # pymupdf
-
-    with fitz.open(path) as doc:
-        return "\n\n".join(page.get_text() for page in doc)
-
-
-def _read_docx(path) -> str:
-    import docx  # python-docx
-
-    doc = docx.Document(path)
-    parts = [p.text for p in doc.paragraphs if p.text.strip()]
-    for table in doc.tables:  # capture table content too (stat blocks, templates)
-        for row in table.rows:
-            cells = [c.text.strip() for c in row.cells if c.text.strip()]
-            if cells:
-                parts.append(" | ".join(cells))
-    return "\n\n".join(parts)
-
-
 def ingest(campaign: Campaign) -> int:
     chunks: list[Chunk] = []
-    for f in sorted(campaign.assets.rglob("*")):
-        if not f.is_file() or f.name.startswith("~$"):
-            continue  # skip dirs and Word/Office lock files (~$...)
-        rel = str(f.relative_to(campaign.assets))
-        ext = f.suffix.lower()
+    for rel in campaign.list_files():
+        path = campaign.dir / rel
+        ext = path.suffix.lower()
+        if ext not in READABLE_EXT:
+            print(f"  skip {rel} ({ext or 'no ext'}) — not text-extractable yet")
+            continue
         try:
-            if ext in TEXT_EXT:
-                chunks += _chunk_text(f.read_text(encoding="utf-8", errors="ignore"), rel)
-            elif ext in PDF_EXT:
-                chunks += _chunk_text(_read_pdf(f), rel)
-            elif ext in DOCX_EXT:
-                chunks += _chunk_text(_read_docx(f), rel)
-            elif ext in LATER_EXT:
-                print(f"  skip {rel} ({ext}) — image/audio ingestion is a later sub-phase")
-            else:
-                print(f"  skip {rel} ({ext}) — unsupported type")
+            text = extract_text(path)
+            if text.strip():
+                chunks += _chunk_text(text, rel)
         except Exception as e:
             print(f"  error on {rel}: {e}")
     KnowledgeStore(campaign.index).build(chunks)
@@ -93,7 +63,7 @@ def main() -> None:
     name = sys.argv[1] if len(sys.argv) > 1 else "default"
     campaign = Campaign(REPO_ROOT / "campaigns", name)
     campaign.ensure_dirs()
-    print(f"Ingesting campaigns/{name}/assets/ ...")
+    print(f"Ingesting campaigns/{name}/ ...")
     n = ingest(campaign)
     print(f"Indexed {n} chunks -> {campaign.index}")
 
