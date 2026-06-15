@@ -20,6 +20,11 @@ from pathlib import Path
 
 META_DIR = ".dm_companion"
 
+# Files the assistant never sees: redundant .docx originals (we keep the .txt/.md), and any
+# directory named "OLD" (archived/superseded material). Matched case-insensitively.
+IGNORE_EXT = {".docx"}
+IGNORE_DIR_NAMES = {"old"}
+
 
 class Campaign:
     def __init__(self, root: Path, name: str) -> None:
@@ -58,13 +63,22 @@ class Campaign:
         return rp == meta or meta in rp.parents
 
     def list_files(self) -> list[str]:
-        """Relative paths of the DM's campaign files (excludes .dm_companion, dotfiles, ~$ temp)."""
+        """Relative paths of the DM's campaign files.
+
+        Excludes: .dm_companion bookkeeping, dotfiles, ~$ temp files, .docx originals
+        (IGNORE_EXT), and any OLD/ archive directory (IGNORE_DIR_NAMES).
+        """
         out: list[str] = []
         for f in sorted(self.dir.rglob("*")):
             if not f.is_file() or f.name.startswith("~$") or self._is_meta(f):
                 continue
+            if f.suffix.lower() in IGNORE_EXT:
+                continue
             rel = f.relative_to(self.dir)
-            if any(part.startswith(".") for part in rel.parts):
+            parts_lower = [p.lower() for p in rel.parts]
+            if any(p.startswith(".") for p in rel.parts):
+                continue
+            if any(p in IGNORE_DIR_NAMES for p in parts_lower[:-1]):  # dir parts only
                 continue
             out.append(str(rel))
         return out
